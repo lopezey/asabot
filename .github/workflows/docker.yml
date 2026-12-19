@@ -23,6 +23,8 @@ jobs:
         with:
           context: ./discord-local-ai
           push: true
+          # Otherwise GitHub lists the build record as an "unknown/unknown" platform.
+          provenance: false
           tags: ghcr.io/${{ github.repository_owner }}/asa-local-ai:latest
           cache-from: type=gha
           cache-to: type=gha,mode=max
@@ -30,6 +32,8 @@ jobs:
         with:
           context: ./discord-local-ai
           push: true
+          # Otherwise GitHub lists the build record as an "unknown/unknown" platform.
+          provenance: false
           build-args: CPU_ONLY=true
           tags: ghcr.io/${{ github.repository_owner }}/asa-local-ai:cpu
           cache-from: type=gha
