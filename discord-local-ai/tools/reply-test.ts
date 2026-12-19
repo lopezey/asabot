@@ -255,7 +255,9 @@ if (rescore) {
   const old = JSON.parse(readFileSync(file, "utf8")) as { summary: Record<string, unknown>; results: Result[] };
   for (const r of old.results) {
     const s = scenarios.find(x => x.name === r.name);
-    if (s) for (const x of r.replies) x.problems = check(s, x.text, false);
+    if (!s) continue;
+    r.steady = !!s.steady;
+    for (const x of r.replies) x.problems = check(s, x.text, false);
   }
   old.summary = summarize(old.results);
   writeFileSync(file, JSON.stringify(old, null, 1));
@@ -273,7 +275,7 @@ if (!client) throw Error("The bot didn't start.");
 
 // Load the model first, so loading doesn't count as a slow reply.
 await realFetch((process.env.OLLAMA_URL || "http://127.0.0.1:11434").replace(/\/+$/, "") + "/api/generate", {
-  method: "POST", body: JSON.stringify({ model: process.env.OLLAMA_MODEL, prompt: "", stream: false, keep_alive: "30m", options: { num_ctx: 3072 } })
+  method: "POST", body: JSON.stringify({ model: process.env.OLLAMA_MODEL, prompt: "", stream: false, keep_alive: "30m", options: { num_ctx: Number(process.env.NUM_CTX) || 4096 } })
 }).then(r => r.text());
 console.log(`${chosen.length} situations x ${tries} on ${model}`);
 const results: Result[] = chosen.map(s => ({ name: s.name, group: s.group, screenshot: !!s.screenshot, steady: !!s.steady, replies: [] }));

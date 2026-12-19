@@ -4,6 +4,11 @@ export const ollama = (process.env.OLLAMA_URL || ("http://127.0.0.1:"+(process.e
 export let model = (process.env.OLLAMA_MODEL && process.env.OLLAMA_MODEL !== "auto") ? process.env.OLLAMA_MODEL : "qwen3:4b-instruct";
 export const visionModel = process.env.VISION_MODEL || "gemma3:4b";
 const keepAlive="20m";
+/** How many tokens fit in one prompt plus its answer. The same everywhere: Ollama reloads the model when it changes. */
+export const numCtx=Number(process.env.NUM_CTX)||4096;
+const REPLY_TOKENS=360;
+/** What's left for a chat prompt. */
+export const promptBudget=numCtx-REPLY_TOKENS-60;
 export function setActiveModel(next:string){ model = next.trim(); }
 export async function listInstalledModels():Promise<string[]>{
   const b=await checked(ollama+"/api/tags",{signal:AbortSignal.timeout(4000)});
@@ -24,7 +29,7 @@ export async function health() {
 }
 export async function warmModel(){
   const r=await checked(ollama+"/api/generate",{method:"POST",headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({model,prompt:"",stream:false,keep_alive:keepAlive,options:{num_ctx:3072}}),
+    body:JSON.stringify({model,prompt:"",stream:false,keep_alive:keepAlive,options:{num_ctx:numCtx}}),
     signal:AbortSignal.timeout(90000)});
   await r.json();
 }
@@ -38,7 +43,7 @@ export async function synthesize(text:string, voice:string, signal:AbortSignal):
   return Buffer.from(await r.arrayBuffer());
 }
 export async function* generate(messages:Message[], signal:AbortSignal):AsyncGenerator<string>{
-  const r=await checked(ollama+"/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model,messages,stream:true,think:false,keep_alive:keepAlive,options:{temperature:0.65,top_p:0.9,repeat_penalty:1.1,num_predict:72,num_ctx:3072}}),signal:AbortSignal.any([signal,AbortSignal.timeout(90000)])});
+  const r=await checked(ollama+"/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model,messages,stream:true,think:false,keep_alive:keepAlive,options:{temperature:0.65,top_p:0.9,repeat_penalty:1.1,num_predict:72,num_ctx:numCtx}}),signal:AbortSignal.any([signal,AbortSignal.timeout(90000)])});
   if (!r.body) throw Error("No Ollama response stream");
   let buffer="", sentence="";
   const reader=r.body.getReader(), decoder=new TextDecoder();
@@ -81,8 +86,8 @@ export async function chatReply(messages:Message[], signal:AbortSignal, training
     ...(m.startsWith("qwen3")?{think:false}:{}),
     keep_alive:keepAlive,
     options:training
-      ? {seed:Math.floor(Math.random()*2147483647),temperature:0.87,top_p:0.93,repeat_penalty:1.08,num_predict:180,num_ctx:3072}
-      : {temperature:0.68,top_p:0.9,repeat_penalty:1.08,num_predict:360,num_ctx:3072}});
+      ? {seed:Math.floor(Math.random()*2147483647),temperature:0.87,top_p:0.93,repeat_penalty:1.08,num_predict:180,num_ctx:numCtx}
+      : {temperature:0.68,top_p:0.9,repeat_penalty:1.08,num_predict:REPLY_TOKENS,num_ctx:numCtx}});
   let r=await fetch(ollama+"/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},
     body:payload(targetModel),signal:AbortSignal.any([signal,AbortSignal.timeout(chatTimeoutMs)])});
   if(!r.ok&&hasImages&&targetModel!==model){
@@ -115,7 +120,7 @@ export async function describeImage(base64:string, question:string, signal:Abort
   const r=await checked(ollama+"/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({model:visionModel,stream:false,keep_alive:keepAlive,
       ...(visionModel.startsWith("qwen3")?{think:false}:{}),
-      options:{temperature:0.2,num_predict:90,num_ctx:3072},
+      options:{temperature:0.2,num_predict:90,num_ctx:numCtx},
       messages:[
         {role:"system",content:"Describe this picture for a friend who can't see it, in 1 or 2 plain sentences under 45 words: who or what is in it, "+
           "how they look (face, hair, glasses, expression, clothes, setting), what's happening, any readable text, and any arrows, circles or inset images and what they point at. "+

@@ -35,7 +35,17 @@ export function wantsNews(text: string): boolean {
   return NEWS_WORDS.test(text);
 }
 
-export function cleanSearchQuery(text: string): string {
+// "asa when does gta 6 come out" found the American Society of Anesthesiologists.
+function withoutBotName(text: string): string {
+  const bot = (process.env.BOT_NAME || "Asa").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const out = text
+    .replace(new RegExp(`^\\s*(?:(?:hey|yo|ok|okay|bro)[,\\s]+)?@?${bot}\\b[,:!\\s]*`, "i"), "")
+    .replace(new RegExp(`[,\\s]+@?${bot}\\s*([?!.]*)\\s*$`, "i"), "$1");
+  return out.trim() || text;
+}
+
+export function cleanSearchQuery(raw: string): string {
+  const text = withoutBotName(raw);
   const searchCmd = text.match(/\b(?:search(?:\s+for|\s+up)?|look\s+up|google|fact[- ]?check)\s+([^?!.\n]+)/i);
   if (searchCmd) return searchCmd[1].trim().slice(0, 140);
   const favMatch = text.match(/\b(?:who(?:'?s|s|\s+is)|what(?:'?s|s|\s+is)|which\s+is)\s+(?:ur|your)\s+(?:fav(?:orite)?|top|best)\s+([^?!.\n]+)/i);

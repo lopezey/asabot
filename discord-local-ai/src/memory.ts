@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ollama, model } from "./local.ts";
+import { ollama, model, numCtx } from "./local.ts";
 
 export interface Fact {
   id: number;
@@ -369,7 +369,7 @@ export async function maybeExtractMemoryFact(speaker: string, text: string): Pro
         stream: false,
         think: false,
         format: "json",
-        options: { temperature: 0.1, num_predict: 60, num_ctx: 3072 }
+        options: { temperature: 0.1, num_predict: 60, num_ctx: numCtx }
       }),
       signal: AbortSignal.timeout(12000)
     });

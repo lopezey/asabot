@@ -197,18 +197,48 @@ const SHORTHAND:[RegExp,string][]=[
   [/\bicl\b/i,"icl = I can't lie"],
   [/😭/u,"😭 = laughing hard, not sad"]
 ];
+// "nah thats real" reads like a no to her model, which then switched sides to argue.
+const AGREES=/^(?:(?:nah|no|yo|yeah|bro|ngl|lowkey|fr|damn|ok|asa)[,\s]+)*(?:(?:that'?s|that|ts|ur|you'?re|u|youre)\s+(?:is\s+|so\s+|actually\s+|lowkey\s+)*(?:real|facts?|true|valid|right|fair)|real|facts|true|exactly|agreed|fr+|so\s+true|fair\s+enough|good\s+point)\b[\s.!]*(?:(?:asa|bro|tho|though|fr|ngl|lol|lmao)[\s.!]*)*$/i;
+export function agreesWithHer(text:string):boolean{return AGREES.test(text.trim())}
+/** Asking what happened in the chat ("who said they cant play", "what day was my exam again"). */
+export function asksAboutChat(text:string):boolean{
+  return /\bwho\s+(?:said|asked|told|mentioned|wanted|posted|was\s+(?:it|that))\b|\b(?:what|when|where|which|why)\s+(?:\p{L}+\s+)?did\s+(?:i|he|she|they|we|u|you|\p{L}+)\s+(?:just\s+)?(?:say|ask|mean|tell)\b|\b(?:what|when|which|who|where)\b.*\bagain\W*$|\bremind\s+me\s+(?:what|who|when|which)\b/iu.test(text);
+}
+/** Someone they ask about ("what time did ramon say...") who hasn't said anything in these lines. */
+export function silentPerson(question:string, speakers:string[]):string|null{
+  const plain=(t:string)=>t.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+  const m=plain(question).match(/\b(\p{L}{3,})\s+(?:just\s+)?(?:say|said|ask|asked|mean|meant|tell|told|mention|mentioned)\b/u);
+  const who=m?.[1];
+  if(!who||/^(?:who|they|she|you|anyone|someone|somebody|everyone|people|did|what|that|just|even|again)$/.test(who))return null;
+  return speakers.some(s=>plain(s).includes(who))?null:who;
+}
+/** Lines that look like a comeback but mean nothing ("that was lag" / "so was your whole game then"). */
+export function emptyComeback(reply:string):boolean{
+  return /^so\s+(?:was|is|were|are)\s+(?:your|ur|you)\b[^?,]{0,40}$/i.test(reply.trim())||/^that'?s\s+what\s+she\s+said\W*$/i.test(reply.trim().replace(/’/g,"'"));
+}
 
 /**
  * One line about the newest message, placed last in the prompt: who she's talking to, and what a
  * reply points at. A reply to her own message is a reaction to what she said, not a question.
  */
-export function turnNote(m:{speaker:string;said:string;replyingTo?:{speaker:string;said:string};taggedIn?:boolean}, botName:string):string{
+export function turnNote(m:{speaker:string;said:string;replyingTo?:{speaker:string;said:string};taggedIn?:boolean; afterHers?:boolean; chat?:{speaker:string;text:string;own:boolean}[]}, botName:string):string{
   const words=SHORTHAND.filter(([re])=>re.test(m.said)).map(([,meaning])=>meaning);
   let out="";
   if(m.replyingTo&&m.taggedIn){
     out+=`\n${m.speaker} tagged you in to answer ${m.replyingTo.speaker}, who said: "${m.replyingTo.said.slice(0,200)}". ${weirdMessage(m.replyingTo.said)?"Don't answer it or name anyone: react to them asking that.":"Answer that."}`;
   }else if(m.replyingTo?.speaker===botName){
     out+=`\n${m.speaker} is reacting to what you said just before ("${m.replyingTo.said.slice(0,200)}"). It was your line, so stand by it and carry on from their reaction in one short line that makes sense after it.`;
+  }
+  if(m.replyingTo?.speaker===botName||m.afterHers){
+    if(agreesWithHer(m.said))out+=`\n${m.speaker} is agreeing with you. Stay on the side you already took.`;
+  }
+  if(asksAboutChat(m.said)){
+    // "asa who said they cant play" reads like an accusation to her model, so spell the chat out.
+    const missing=silentPerson(m.said,(m.chat||[]).filter(l=>!l.own).map(l=>l.speaker));
+    const lines=(m.chat||[]).slice(-12).map(l=>`- ${l.own?"you":l.speaker} said: ${l.text.replace(/\s+/g," ").slice(0,140)}`).join("\n");
+    out+=`\n${m.speaker} wants to know something from the chat, and isn't accusing you of anything.`+(lines?` This is who said what:\n${lines}\n`:" ")+
+      (missing?`Nothing from ${missing} is in there, so you don't know: say you didn't see ${missing} say anything. Don't guess a time, a place or a quote.`:
+      "Find it there and answer with the name or the thing they're asking for, using names instead of he or she, and adding no details that aren't there. If it isn't there, say you missed it.");
   }
   if(words.length)out+=`\nIn their message, ${words.join(", ")}.`;
   return out;
@@ -229,16 +259,14 @@ const STATEMENT_ANGLES=[
   "give a plain honest reaction with no joke at all",
   "act like this is the least surprising news you've ever heard"
 ];
-const QUESTION_ANGLES=[
-  "answer, then one blunt reason",
-  "answer in under five words",
-  "answer, then throw the question back at them"
-];
+// Nothing that invites an extra line: "add what you'd do" got "i'd nuke the whole thing" on a war question.
+const QUESTION_ANGLES=["answer, then one blunt reason","answer in under five words","answer with total confidence and stop there"];
 /** Asking about her own taste: how she says it can vary, but the answer should stay the same. */
 export function asksHerTaste(text:string):boolean{
   return /\b(?:ur|your|u|you|asa'?s)\b.{0,12}\bfav(?:ou?rite)?s?\b|\bdo\s+(?:u|you)\s+(?:like|prefer|hate|love)\b/i.test(text);
 }
 const PICK_ANGLES=["pick something specific and a bit unexpected, not the first thing that comes to mind","pick something oddly specific and commit to it","answer, then one blunt reason","roast them for needing to ask, then answer"];
+const AGREED_ANGLES=["act like of course you were right","add one more reason that backs up what you said","agree back in two to four words","act surprised they finally get it"];
 const GREETING=/^(?:(?:hey|hi|hello|yo+|sup|wsg|wsp|wyd|gm|gn|asa|bro|whats?'?s?\s+(?:good|up|poppin\w*|new)|what's\s+(?:good|up|new)|how\s+(?:are|r)\s+(?:you|u)|hows?\s+it\s+going|how's\s+it\s+going|good\s+(?:morning|night))[\s,!.?]*)+$/i;
 const GREETING_ANGLES=[
   "act suspicious, like they only show up when they want something",
@@ -249,8 +277,9 @@ const GREETING_ANGLES=[
   "act like they interrupted you"
 ];
 /** One random way of responding to a casual message, or plain kindness when it's serious. */
-export function casualAngle(said:string, random=Math.random()):string{
+export function casualAngle(said:string, random=Math.random(), agreeing=false):string{
   if(seriousMessage(said))return "\nThis sounds serious. Drop the jokes and be genuinely kind, in one or two plain lines, without using their name.";
+  if(agreeing&&agreesWithHer(said))return "\nFor this reply: "+at(AGREED_ANGLES,random)+".";
   if(GREETING.test(said.trim()))return "\nThey're just saying hi. For this reply: "+at(GREETING_ANGLES,random)+". Don't say what you're up to.";
   if(asksHerTaste(said))return "\nFor this reply: give your honest pick, the first one that comes to mind, with one blunt reason.";
   const t=said.trim().toLowerCase().replace(/^(?:hey|yo|asa|bro|so)[,\s]+/g,"");
@@ -343,16 +372,6 @@ export function splitIntoBursts(text:string):string[]{
 export function typingDelayMs(text:string, elapsedMs:number, followUp=false):number{
   const wanted=followUp?Math.min(3500,600+25*text.length):Math.min(5000,1200+35*text.length);
   return Math.max(0,Math.round(wanted-elapsedMs));
-}
-
-/** The last few minutes of channel chat as prompt context, oldest first. */
-export function formatRecentChat(msgs:{author:string;text:string;ts:number;own:boolean}[], now:number, botName:string, windowMs=600_000, max=10):string{
-  const lines=msgs
-    .filter(m=>m.text.trim()&&now-m.ts<=windowMs)
-    .sort((a,b)=>a.ts-b.ts)
-    .slice(-max)
-    .map(m=>`${m.own?botName+" (you)":m.author}: ${m.text.replace(/\s+/g," ").slice(0,200)}`);
-  return lines.length?"\nWhat people said in this channel in the last few minutes, so you know what's going on. Read only: never quote or repeat these lines; write your own reply to the newest message to you:\n"+lines.join("\n"):"";
 }
 
 /**

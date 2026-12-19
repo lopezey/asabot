@@ -11,9 +11,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createServer } from "node:net";
 import { createHash } from "node:crypto";
 import { downsample, upsample, rms } from "./audio.ts";
-import { health, transcribe, synthesize, generate, chatReply, warmModel, describeImage, chatTimeoutMs, model as activeModel, setActiveModel, listInstalledModels, type Message } from "./local.ts";
+import { health, transcribe, synthesize, generate, chatReply, warmModel, describeImage, chatTimeoutMs, promptBudget, model as activeModel, setActiveModel, listInstalledModels, type Message } from "./local.ts";
 import { shouldReply, cleanSpeech, cleanChatReply, stripBotMention, silenceMs, settleMs,
-  addressedToBot, followsUpBot, otherTags, pickOpenQuestion, peopleInChatLine, stripLeadingAddress, asksToNameSomeone, turnNote, weirdMood, weirdMessage, bodyQuestion, weirdComeback, casualAngle, soundsRepeated, seriousMessage, asksHerTaste, joinReactionChance, parseReactionChoice, botMayReply, splitIntoBursts, typingDelayMs, formatRecentChat, shouldChimeIn, isSkip,
+  addressedToBot, followsUpBot, otherTags, pickOpenQuestion, peopleInChatLine, stripLeadingAddress, asksToNameSomeone, turnNote, weirdMood, weirdMessage, bodyQuestion, weirdComeback, casualAngle, soundsRepeated, seriousMessage, asksHerTaste, asksAboutChat, emptyComeback, joinReactionChance, parseReactionChoice, botMayReply, splitIntoBursts, typingDelayMs, shouldChimeIn, isSkip,
   spokenText, systemPrompt, textSystemPrompt, silverContext, helpText, type Mode, type Utterance } from "./policy.ts";
 import { audioReady, watchConnection } from "./connection.ts";
 import { AmphionCall } from "./amphion/call.ts";
@@ -30,6 +30,7 @@ import { reactionLog, scanChannelReactions, type ReactableMessage } from "./reac
 import { pickRound, scoreRound, loadScores, saveScores, leaderboard } from "./whosaid.ts";
 import { butlerConfig, takeSnapshot, describeSnapshot, diffAlerts, newAlertMemory, asksAboutServer, type Snapshot } from "./butler.ts";
 import { TelegramBridge, parseLinks, type TelegramIncoming, type TelegramReply } from "./telegram.ts";
+import { currentConversation, toTurns, fitTurns, CONVERSATION_NOTE, type ChatLine } from "./conversation.ts";
 import { parseImagineIntent, generateComfyImage, planVisualRequest, extractEmbeddedImagine, asksForVisual, conversationContext, ImageCooldownError, ImageRefusedError, sexualImageRequest } from "./comfy.ts";
 
 const token=process.env.DISCORD_TOKEN, guildId=process.env.DISCORD_GUILD_ID;
@@ -536,7 +537,38 @@ client.on(Events.VoiceStateUpdate,(old:VoiceState,next:VoiceState)=>{
     current.leaveIfEmpty();
   }
 });
-const chatThreads=new Map<string,{updated:number;messages:Message[]}>();
+// What was said to her and back, for conversations shared with Telegram. In Discord she reads the
+// channel itself (channelConversation), which has everyone's lines in order and survives restarts.
+const chatThreads=new Map<string,{updated:number;messages:Message[];telegram?:boolean}>();
+/** Message id -> what its picture shows, so a later "make him taller" still makes sense. */
+const pictureNotes=new Map<string,string>();
+function notePicture(id:string|undefined,note:string){
+  if(!id)return;
+  pictureNotes.set(id,note);
+  if(pictureNotes.size>300)pictureNotes.delete(pictureNotes.keys().next().value!);
+}
+/** The conversation leading up to `msg`, oldest first. */
+async function channelConversation(msg:DiscordMessage):Promise<ChatLine[]>{
+  const recent=await msg.channel.messages.fetch({limit:30,before:msg.id}).catch(()=>null);
+  if(!recent)return [];
+  const botId=client.user!.id;
+  const speakerOf=(m:DiscordMessage)=>m.author.id===botId?name:(m.member?.displayName||m.author.globalName||m.author.username).slice(0,48)+(m.author.bot?" (another AI bot)":"");
+  return currentConversation([...recent.values()].filter(m=>!m.system).map(m=>{
+    const target=m.reference?.messageId?recent.get(m.reference.messageId):undefined;
+    return {id:m.id,authorId:m.author.id,ts:m.createdTimestamp,speaker:speakerOf(m),text:stripBotMention(readableMentions(m),botId),own:m.author.id===botId,
+      picture:pictureNotes.get(m.id),hasPicture:[...m.attachments.values()].some(a=>isImageAttachment(a.contentType,a.name)),
+      ...(target?{replyTo:{speaker:speakerOf(target),said:stripBotMention(target.content||"",botId)}}:{})};
+  }),msg.createdTimestamp);
+}
+/** Message text with @names instead of ids. */
+function readableMentions(m:DiscordMessage):string{
+  let text=m.content||"";
+  for(const [id,user] of m.mentions.users){
+    if(id===client.user?.id||!user)continue;
+    text=text.replace(new RegExp("<@!?"+id+">","g"),"@"+(m.guild?.members.cache.get(id)?.displayName||user.globalName||user.username));
+  }
+  return text;
+}
 const botTalk=new Map<string,number[]>();
 /** Her last replies anywhere, so she doesn't reuse a line or opener on the next person. */
 const recentOwn:string[]=[];
@@ -630,13 +662,7 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false){
   }else return;
   if(chatPending>=6)return;
 
-  let raw=msg.content||"";
-  for(const [id,user] of msg.mentions.users){
-    if(id===botId)continue;
-    const label=msg.guild?.members.cache.get(id)?.displayName||user.globalName||user.username;
-    raw=raw.replace(new RegExp("<@!?"+id+">","g"),"@"+label);
-  }
-  let said=stripBotMention(raw,botId);
+  let said=stripBotMention(readableMentions(msg),botId);
   // A bare "@Asa" means "answer what we're talking about": what they said since her last message,
   // or the question someone else just asked (they're tagging her in to answer it).
   let bareReplying:{speaker:string;said:string}|undefined;
@@ -720,13 +746,18 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false){
           {role:"user" as const,content:JSON.stringify({speaker,said:said.slice(0,700)})},{role:"assistant" as const,content:line}].slice(-16)});
         return;
       }
+      const conversation=await channelConversation(msg);
+      const shared=chatThreads.get(msg.channelId);
+      // A DM that continued on Telegram: Discord doesn't have those lines, the shared thread does.
+      const history=!msg.inGuild()&&shared?.telegram?shared.messages:toTurns(conversation);
+
       // 1. Check for /imagine or conversational image restyling via local ComfyUI
       const imagine=chimeIn||fromBot?null:parseImagineIntent(said,!!imageAttUrl);
       if(imagine){
         const src=imagine.mode==="reimagine"&&imageAttUrl?await fetchImageAsBase64(imageAttUrl):null;
         // The recent conversation lets "generate that" or "show me how he'd look" mean something.
         const thread=chatThreads.get(msg.channelId)?.messages||[];
-        const plan=await planVisualRequest(said,imagine.isMeme,undefined,conversationContext(thread,name));
+        const plan=await planVisualRequest(said,imagine.isMeme,undefined,conversationContext(history,name));
         const png=await generateComfyImage({
           prompt:src?imagine.prompt:plan.scene,
           sourceImage:src?.buffer,
@@ -735,7 +766,7 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false){
         });
         const file=new AttachmentBuilder(png,{name:imagine.isMeme?"asa-meme.png":"asa-imagine.png"});
         // Just the picture: no caption text above it, and a plain message rather than a Discord reply.
-        await channel.send({files:[file],allowedMentions:{parse:[]}});
+        notePicture((await channel.send({files:[file],allowedMentions:{parse:[]}})).id,src?imagine.prompt:plan.scene);
         botSpoke.set(channel.id,Date.now());
         // Keep the request and what was drawn in the thread, so follow-ups know about it.
         chatThreads.set(msg.channelId,{updated:Date.now(),messages:[...thread,
@@ -758,20 +789,8 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false){
         }
       }
 
-      // What people have been saying in the channel lately, so she follows the conversation
-      // instead of only seeing the messages addressed to her.
-      let recentChat="";
-      let recentAuthors:string[]=[];
-      const chatNames:string[]=[speaker.replace(/ \(another AI bot\)$/,"")];
-      if(!catchupContext){
-        const recent=await channel.messages.fetch({limit:12,before:msg.id}).catch(()=>null);
-        recentAuthors=[...recent?.values()||[]].filter(m=>!m.author.bot).map(m=>m.author.id);
-        for(const m of recent?.values()||[])if(!m.author.bot)chatNames.push((m.member?.displayName||m.author.globalName||m.author.username).slice(0,64));
-        // Her own lines are left out: they're already in the thread, and showing them twice invites repeats.
-        if(recent)recentChat=formatRecentChat([...recent.values()].filter(m=>!m.system&&m.author.id!==botId).map(m=>({
-          author:(m.member?.displayName||m.author.globalName||m.author.username).slice(0,64),
-          text:stripBotMention(m.content||"",botId),ts:m.createdTimestamp,own:m.author.id===botId})),Date.now(),name);
-      }
+      const others=conversation.filter(l=>!l.own&&!l.speaker.endsWith("(another AI bot)"));
+      const chatNames:string[]=[speaker.replace(/ \(another AI bot\)$/,""),...others.map(l=>l.speaker).reverse()];
 
       // 3. Vision + Live Web Search + Memory + Group Style Chat Reply
       const visionImg=imageAttUrl?await fetchImageAsBase64(imageAttUrl):null;
@@ -780,16 +799,18 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false){
         picture=await describeImage(visionImg.base64,said,AbortSignal.timeout(45000)).catch(err=>{
           console.error("Image description failed:",(err as Error).message);return undefined;
         });
+        if(picture)notePicture(ownImageAtt?msg.id:ref?.id,picture);
         describedImages.add(imageAttUrl);
         if(describedImages.size>200)describedImages.delete(describedImages.values().next().value!);
       }
       const serverInfo=!isTestRun&&!chimeIn?await serverContextFor(said,msg.author.id):"";
-      const searchResults=!isTestRun&&!serverInfo&&needsWebSearch(said)?await webSearch(said):[];
+      // Her own taste and what was said in here aren't on the web.
+      const lookItUp=!asksHerTaste(said)&&!asksAboutChat(said);
+      const searchResults=!isTestRun&&!serverInfo&&lookItUp&&needsWebSearch(said)?await webSearch(said):[];
       const now=Date.now();
       for(const [key,thread] of chatThreads){
         if(now-thread.updated>3_600_000)chatThreads.delete(key);
       }
-      const existing=chatThreads.get(msg.channelId)?.messages||[];
       const payloadObj={speaker,said:said.slice(0,700),...(replyingTo?{replyingTo}:{}),...(picture?{picture_they_shared:picture}:{})};
       const storedTurn:Message={role:"user",content:JSON.stringify(payloadObj)};
       // If describing failed, fall back to handing the picture itself to the vision model.
@@ -800,39 +821,44 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false){
       if(group)refreshPreferences();
       const style=(group?(group.prompt()||store.stylePromptSection("text",false)):"")+store.emojiPromptHint();
       const allowVisual=!chimeIn&&!fromBot&&asksForVisual(said);
+      const afterHers=!!conversation.at(-1)?.own; // they're answering what she just said
       // In the server: the people in this conversation. In DMs: only the person she's talking to.
-      const profileIds=msg.inGuild()?[...(fromBot?[]:[msg.author.id]),...msg.mentions.users.keys(),...recentAuthors]:[msg.author.id];
+      const profileIds=msg.inGuild()?[...(fromBot?[]:[msg.author.id]),...msg.mentions.users.keys(),...others.map(l=>l.authorId).reverse()]:[msg.author.id];
       const known=isTestRun?"":await knownPeopleSection(profileIds,fromBot?undefined:msg.author.id);
       for(const u of msg.mentions.users.values())if(u.id!==botId)chatNames.push(msg.guild?.members.cache.get(u.id)?.displayName||u.globalName||u.username);
       if(replyingTo)chatNames.push(replyingTo.speaker);
       const sys=textSystemPrompt(name,allowVisual,said+" "+(replyingTo&&replyingTo.speaker!==name?replyingTo.said:""),
           weirdMood(said+" "+(bareReplying?.said||""),recentOwn))+
-        (isTestRun?"":store.memoryPromptSection(name))+known+(msg.inGuild()&&asksToNameSomeone(said+" "+(bareReplying?.said||""))?peopleInChatLine(chatNames):"")+examples.section+
-        formatSearchContext(searchResults)+serverInfo+catchupContext+recentChat+style+(group?preferences.prompt():"")+silverContext(said,replyingTo?.said)+
-        (chimeIn?"":turnNote({speaker,said,replyingTo,taggedIn:!!bareReplying},name));
+        (isTestRun?"":store.memoryPromptSection(name))+known+(msg.inGuild()&&!asksAboutChat(said)&&asksToNameSomeone(said+" "+(bareReplying?.said||""))?peopleInChatLine(chatNames):"")+examples.section+
+        formatSearchContext(searchResults)+serverInfo+catchupContext+style+(group?preferences.prompt():"")+silverContext(said,replyingTo?.said)+
+        (history.length?CONVERSATION_NOTE:"")+
+        (chimeIn?"":turnNote({speaker,said,replyingTo,taggedIn:!!bareReplying,afterHers,chat:conversation},name));
       // Everyday banter gets a random way of responding; real questions and lookups are left alone.
       const banter=!chimeIn&&!allowVisual&&!visionImg&&!serverInfo&&!searchResults.length&&!catchupContext&&!bareReplying&&
-        !weirdMessage(said)&&!asksToNameSomeone(said)&&casualTurn(said,"ok");
+        !weirdMessage(said)&&!asksToNameSomeone(said)&&!asksAboutChat(said)&&casualTurn(said,"ok");
 
       // Words she keeps reusing across recent replies ("chopped" every time): tell her to give them a rest.
-      const ownEarlier=existing.filter(m=>m.role==="assistant").map(m=>m.content);
+      const ownEarlier=history.filter(m=>m.role==="assistant").map(m=>m.content);
       const overused=overusedWords(ownEarlier.slice(-5));
       const baseSys=sys+(chimeIn?CHIME_NOTE:"")+(overused.length?`\nWords you've been overusing in your last replies (don't use them this time unless they bring them up): ${overused.join(", ")}.`:"");
-      const replySys=baseSys+(banter?casualAngle(said):"");
-      let rawReply=await chatReply([{role:"system",content:replySys},...existing,liveTurn],AbortSignal.timeout(chatTimeoutMs));
+      const toHer=afterHers||replyingTo?.speaker===name;
+      const replySys=baseSys+(banter?casualAngle(said,Math.random(),toHer):"");
+      // The oldest lines go first when a long chat and a web search don't both fit.
+      const prompt=(system:string):Message[]=>[{role:"system",content:system},...fitTurns(history,system,liveTurn.content,promptBudget),liveTurn];
+      let rawReply=await chatReply(prompt(replySys),AbortSignal.timeout(chatTimeoutMs));
       const searchReq=rawReply.match(/^\s*\[\[\s*SEARCH\s*:\s*([^\]]+?)\s*\]\]\s*$/i);
       let answerSys=replySys;
-      if(searchReq&&!isTestRun&&process.env.WEB_SEARCH!=="false"){
+      if(searchReq&&lookItUp&&!isTestRun&&process.env.WEB_SEARCH!=="false"){
         const extraResults=await webSearch(searchReq[1].trim());
         answerSys=replySys+formatSearchContext(extraResults)+NO_MORE_SEARCH;
-        rawReply=await chatReply([{role:"system",content:answerSys},...existing,liveTurn],AbortSignal.timeout(chatTimeoutMs));
+        rawReply=await chatReply(prompt(answerSys),AbortSignal.timeout(chatTimeoutMs));
       }
       rawReply=rawReply.replace(/\[\[\s*SEARCH\s*:[^\]]*\]\]/gi,"").trim();
       // Asking to search again (or nothing at all) left no answer: ask once more for a plain one,
       // so a direct question never ends in silence.
       if(!rawReply&&!chimeIn){
         console.warn("Reply was only a search request; asking for a direct answer.");
-        rawReply=(await chatReply([{role:"system",content:answerSys+NO_MORE_SEARCH},...existing,liveTurn],AbortSignal.timeout(chatTimeoutMs)))
+        rawReply=(await chatReply(prompt(answerSys+NO_MORE_SEARCH),AbortSignal.timeout(chatTimeoutMs)))
           .replace(/\[\[\s*SEARCH\s*:[^\]]*\]\]/gi,"").trim();
       }
       const extracted=extractEmbeddedImagine(rawReply);
@@ -852,13 +878,14 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false){
       // or someone's message from the channel context ("yo mb pimp"), or leans on the same word again.
       // Ask once more for something new; if that's a copy too, say nothing rather than parrot.
       const earlierLines=ownEarlier.flatMap(c=>c.split("\n"));
-      const contextLines=recentChat.split("\n").slice(2).flatMap(l=>[l,l.replace(/^[^:]{1,70}:\s*/,"")]);
+      const contextLines=others.map(l=>l.text);
       // Weird messages get the group's own lines on purpose, so there only her earlier replies count.
-      const shownLines=weirdMessage(said)?earlierLines:[...earlierLines,...examples.lines,...contextLines];
-      const repeats=(text:string)=>allLinesCopied(text,shownLines)||reusedWords(text,overused,said).length>0||(!seriousMessage(said)&&!asksHerTaste(said)&&soundsRepeated(text,recentOwn)); // sympathy and her favorites may repeat
+      // What someone said is also the right answer when they ask about it.
+      const shownLines=asksAboutChat(said)?[]:weirdMessage(said)?earlierLines:[...earlierLines,...examples.lines,...contextLines];
+      const repeats=(text:string)=>allLinesCopied(text,shownLines)||reusedWords(text,overused,said).length>0||emptyComeback(text)||((banter||weirdMessage(said)||chimeIn)&&!seriousMessage(said)&&!asksHerTaste(said)&&soundsRepeated(text,recentOwn)); // facts, sympathy and her favorites may repeat
       // Compare only casual drafts. Never shorten or replace a substantive answer for style.
       const compare=group && !allowVisual && !visionImg && !searchResults.length && !catchupContext &&
-        !chimeIn && casualTurn(said,out) ? group : undefined;
+        banter && casualTurn(said,out) ? group : undefined;
       const repeated=repeats(out);
       const rerank=compare && (preferences.count>0 || (compare.ready && compare.score(out)<compare.cutoff));
       if(repeated||rerank){
@@ -866,8 +893,8 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false){
         const feedback=repeated?"Write a fresh reply without copying previous messages."+(avoid.length?" Avoid these words this time. "+avoid.join(", "):""):
           "Rephrase your last draft in this group's everyday wording. Keep its meaning, subject and facts. Answer in one natural line. Return only the new message.";
         const retryMessages:Message[]=repeated?
-          [{role:"system",content:baseSys+"\n"+feedback+(banter?casualAngle(said):"")},...existing,liveTurn]:
-          [{role:"system",content:replySys},...existing,liveTurn,{role:"assistant",content:out},{role:"user",content:feedback}];
+          prompt(baseSys+"\n"+feedback+(banter?casualAngle(said,Math.random(),toHer):"")):
+          [...prompt(replySys),{role:"assistant",content:out},{role:"user",content:feedback}];
         const retry=await chatReply(retryMessages,AbortSignal.timeout(repeated?chatTimeoutMs:15000)).catch(()=>"");
         const retryText=cleanChatReply(extractEmbeddedImagine(retry)?.cleanReply??retry);
         if(retryText&&!repeats(retryText)&&!isSkip(retryText)&&
@@ -903,7 +930,8 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false){
       }
       chatThreads.set(msg.channelId,{
         updated:Date.now(),
-        messages:[...existing,storedTurn,{role:"assistant" as const,content:sentPicture?`[sent a picture: ${embedded!.scene}]`:out}].slice(-16)
+        telegram:shared?.telegram,
+        messages:[...(shared?.messages||[]),storedTurn,{role:"assistant" as const,content:sentPicture?`[sent a picture: ${embedded!.scene}]`:out}].slice(-16)
       });
       if(wantsVoiceNoteReply(said,incomingVoiceNote)){
         const spoken=cleanSpeech(out).slice(0,460);
@@ -915,7 +943,7 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false){
 
       // A picture goes out on its own, without the text above it. Text goes out like a person
       // types it: a short "typing..." pause, split into up to 3 messages at its line breaks.
-      if(sentPicture){await channel.send({files,allowedMentions:{parse:[]}});botSpoke.set(channel.id,Date.now());}
+      if(sentPicture){notePicture((await channel.send({files,allowedMentions:{parse:[]}})).id,embedded!.scene);botSpoke.set(channel.id,Date.now());}
       else{
         const bursts=splitIntoBursts(out);
         for(let b=0;b<bursts.length;b++){
@@ -1334,7 +1362,7 @@ async function telegramReply(m:TelegramIncoming):Promise<TelegramReply>{
       const plan=await planVisualRequest(said,imagine.isMeme,undefined,conversationContext(thread,name));
       try{
         const png=await generateComfyImage({prompt:src?imagine.prompt:plan.scene,sourceImage:src?.buffer,memeTop:plan.memeTop,memeBottom:plan.memeBottom});
-        chatThreads.set(key,{updated:Date.now(),messages:[...thread,userTurn,{role:"assistant" as const,content:`[sent a picture: ${plan.scene}]`}].slice(-16)});
+        chatThreads.set(key,{updated:Date.now(),telegram:true,messages:[...thread,userTurn,{role:"assistant" as const,content:`[sent a picture: ${plan.scene}]`}].slice(-16)});
         return {image:png};
       }catch(err){
         if(err instanceof ImageRefusedError)return {text:REFUSE_LINE};
@@ -1343,7 +1371,7 @@ async function telegramReply(m:TelegramIncoming):Promise<TelegramReply>{
       }
     }
     const serverInfo=await serverContextFor(said,m.discordUserId);
-    const searchResults=!serverInfo&&needsWebSearch(said)?await webSearch(said):[];
+    const searchResults=!serverInfo&&!asksHerTaste(said)&&!asksAboutChat(said)&&needsWebSearch(said)?await webSearch(said):[];
     const learnStyle=store.styleEnabled;
     const examples=learnStyle?corpus.examplesFor(said):{section:"",lines:[] as string[]};
     const group=learnStyle?corpus.styleModel():undefined;
@@ -1356,7 +1384,7 @@ async function telegramReply(m:TelegramIncoming):Promise<TelegramReply>{
       raw=await chatReply([{role:"system",content:sys},...thread,liveTurn],AbortSignal.timeout(chatTimeoutMs));
     }
     const out=cleanChatReply((extractEmbeddedImagine(raw)?.cleanReply??raw).replace(/\[\[\s*SEARCH\s*:[^\]]*\]\]/gi,"")).trim()||"lol";
-    chatThreads.set(key,{updated:Date.now(),messages:[...thread,userTurn,{role:"assistant" as const,content:out}].slice(-16)});
+    chatThreads.set(key,{updated:Date.now(),telegram:true,messages:[...thread,userTurn,{role:"assistant" as const,content:out}].slice(-16)});
     void maybeExtractMemoryFact(speaker,said);
     return {text:out};
   });

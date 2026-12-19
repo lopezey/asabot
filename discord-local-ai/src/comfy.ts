@@ -4,7 +4,7 @@ import { closeSync, existsSync, mkdirSync, openSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { ollama, model } from "./local.ts";
+import { ollama, model, numCtx } from "./local.ts";
 
 export interface ImagineIntent {
   mode: "generate" | "reimagine";
@@ -227,7 +227,7 @@ export async function planVisualRequest(rawRequest: string, isMeme: boolean, sig
         stream: false,
         think: false,
         format: "json",
-        options: { temperature: 0.7, num_predict: 180, num_ctx: 3072 }
+        options: { temperature: 0.7, num_predict: 180, num_ctx: numCtx }
       }),
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(12000)]) : AbortSignal.timeout(12000)
     });

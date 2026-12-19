@@ -100,3 +100,12 @@ test("dated results sort newest first, undated ones go last", () => {
   ]);
   assert.deepEqual(sorted.map(r => r.title), ["new", "old", "undated"]);
 });
+
+test("her own name stays out of web searches", async () => {
+  const { cleanSearchQuery } = await import("../src/search.ts");
+  assert.equal(cleanSearchQuery("asa when does gta 6 come out?"), "when does gta 6 come out");
+  assert.equal(cleanSearchQuery("hey Asa, who won the game"), "who won the game");
+  assert.equal(cleanSearchQuery("when does gta 6 come out asa"), "when does gta 6 come out");
+  assert.equal(cleanSearchQuery("is nasa launching today"), "is nasa launching today");
+  assert.equal(cleanSearchQuery("asa"), "asa");
+});

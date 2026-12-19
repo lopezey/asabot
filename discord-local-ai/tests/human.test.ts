@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cleanChatReply, splitIntoBursts, typingDelayMs, formatRecentChat, addressedToBot, shouldChimeIn, isSkip, silverMeaning, silverContext, textSystemPrompt, weirdMood } from "../src/policy.ts";
+import { cleanChatReply, splitIntoBursts, typingDelayMs, addressedToBot, shouldChimeIn, isSkip, silverMeaning, silverContext, textSystemPrompt, weirdMood } from "../src/policy.ts";
 
 test("only show image instructions on visual requests", () => {
   assert.doesNotMatch(textSystemPrompt("Asa", false), /IMAGINE/);
@@ -65,22 +65,6 @@ test("typing time grows with length, is capped, and counts time already spent th
   assert.equal(typingDelayMs("x".repeat(2000), 0), 5000);
   assert.equal(typingDelayMs("ok", 9000), 0, "already took long enough");
   assert.ok(typingDelayMs("second burst", 0, true) < typingDelayMs("second burst", 0));
-});
-
-test("recent chat lists the last few minutes oldest first, marking Asa's own lines", () => {
-  const now = Date.UTC(2026, 11, 17, 20, 0);
-  const text = formatRecentChat(
-    [
-      { author: "Tláloc", text: "anyone on deadlock", ts: now - 60_000, own: false },
-      { author: "Asa", text: "maybe later", ts: now - 50_000, own: true },
-      { author: "tel aviv 2026", text: "old news", ts: now - 30 * 60_000, own: false },
-      { author: "tel aviv 2026", text: "", ts: now - 40_000, own: false }
-    ],
-    now,
-    "Asa"
-  );
-  assert.equal(text, "\nWhat people said in this channel in the last few minutes, so you know what's going on. Read only: never quote or repeat these lines; write your own reply to the newest message to you:\nTláloc: anyone on deadlock\nAsa (you): maybe later");
-  assert.equal(formatRecentChat([], now, "Asa"), "");
 });
 
 test("a message is for Asa when it tags her, replies to her, or says her name", () => {
