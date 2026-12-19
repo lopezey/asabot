@@ -2,12 +2,27 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ollama, model, numCtx } from "./local.ts";
+import { sensitiveNote } from "./profiles.ts";
 
 export interface Fact {
   id: number;
   speaker: string;
   text: string;
   addedAt: number;
+  /** Discord id of who told her. */
+  userId?: string;
+  /** Where she heard it. "dm" stays between her and that person; missing means saved before this was tracked. */
+  origin?: "server" | "dm";
+}
+
+/** Who she's talking to, and where. */
+export interface FactViewer { userId?: string; speaker?: string; dm?: boolean }
+
+/** Server facts are for everyone. Anything else only for the person who said it, in private. */
+export function canSee(f: Fact, v: FactViewer): boolean {
+  if (f.origin === "server") return true;
+  if (!v.dm) return false;
+  return f.userId ? f.userId === v.userId : !!v.speaker && f.speaker === v.speaker;
 }
 
 export interface StyleProfile {
@@ -26,6 +41,8 @@ interface StoreData {
   facts: Fact[];
   styleEnabled: boolean;
   style: StyleProfile;
+  /** Style samples used to include DM lines; once true, they were cleared and only server lines are kept. */
+  serverSamplesOnly?: boolean;
 }
 
 const DEFAULT_DATA_FILE = resolve(dirname(fileURLToPath(import.meta.url)), "..", "data", "store.json");
@@ -65,7 +82,7 @@ function emptyStyle(): StyleProfile {
 }
 
 function defaultStore(): StoreData {
-  return { nextFactId: 1, facts: [], styleEnabled: process.env.STYLE_LEARNING !== "false", style: emptyStyle() };
+  return { serverSamplesOnly: true, nextFactId: 1, facts: [], styleEnabled: process.env.STYLE_LEARNING !== "false", style: emptyStyle() };
 }
 
 export class MemoryStore {
@@ -86,7 +103,9 @@ export class MemoryStore {
         const withEmoji = style.textSamples.filter(x => /\p{Extended_Pictographic}/u.test(x)).length;
         style.emojiCount = Math.round((withEmoji / style.textSamples.length) * style.textCount);
       }
+      if (!parsed.serverSamplesOnly) style.textSamples = []; // relearned from the server's channels
       return {
+        serverSamplesOnly: true,
         nextFactId: typeof parsed.nextFactId === "number" ? parsed.nextFactId : 1,
         facts: Array.isArray(parsed.facts) ? parsed.facts.slice(-80) : [],
         styleEnabled: typeof parsed.styleEnabled === "boolean" ? parsed.styleEnabled : process.env.STYLE_LEARNING !== "false",
@@ -108,25 +127,34 @@ export class MemoryStore {
     }
   }
 
-  listFacts(): Fact[] {
-    return [...this.data.facts];
+  listFacts(viewer?: FactViewer): Fact[] {
+    return this.data.facts.filter(f => !viewer || canSee(f, viewer));
   }
 
-  addFact(speaker: string, rawText: string): Fact | null {
+  addFact(speaker: string, rawText: string, from: { userId?: string; dm?: boolean } = {}): Fact | null {
     const clean = sanitizeLine(rawText).slice(0, 220);
     if (clean.length < 4) return null;
     const norm = clean.toLowerCase().replace(/[^a-z0-9 ]/g, "").trim();
     if (!norm) return null;
-    const duplicate = this.data.facts.some(f => {
+    const duplicate = this.data.facts.filter(f => canSee(f, { userId: from.userId, speaker, dm: true })).find(f => {
       const existing = f.text.toLowerCase().replace(/[^a-z0-9 ]/g, "").trim();
       return existing === norm || (existing.length > 14 && (existing.includes(norm) || norm.includes(existing)));
     });
-    if (duplicate) return null;
+    if (duplicate) {
+      // Told in private before, now said in the server: no longer a secret.
+      if (!from.dm && duplicate.origin !== "server") {
+        duplicate.origin = "server";
+        this.save();
+      }
+      return null;
+    }
     const fact: Fact = {
       id: this.data.nextFactId++,
       speaker: speaker.slice(0, 48) || "Friend",
       text: clean,
-      addedAt: Date.now()
+      addedAt: Date.now(),
+      origin: from.dm ? "dm" : "server",
+      ...(from.userId ? { userId: from.userId } : {})
     };
     this.data.facts.push(fact);
     if (this.data.facts.length > 80) this.data.facts = this.data.facts.slice(-80);
@@ -134,13 +162,14 @@ export class MemoryStore {
     return fact;
   }
 
-  removeFact(idOrQuery: string): Fact | null {
+  /** Forgets one fact, by #id or words in it. Only ones this person can see. */
+  removeFact(idOrQuery: string, viewer: FactViewer = {}): Fact | null {
     const num = Number(idOrQuery.trim().replace(/^#/, ""));
-    let idx = Number.isInteger(num) && num > 0 ? this.data.facts.findIndex(f => f.id === num) : -1;
+    let idx = Number.isInteger(num) && num > 0 ? this.data.facts.findIndex(f => f.id === num && canSee(f, viewer)) : -1;
     if (idx < 0) {
       const needle = idOrQuery.trim().toLowerCase();
       if (!needle) return null;
-      idx = this.data.facts.findIndex(f => f.text.toLowerCase().includes(needle) || f.speaker.toLowerCase().includes(needle));
+      idx = this.data.facts.findIndex(f => canSee(f, viewer) && (f.text.toLowerCase().includes(needle) || f.speaker.toLowerCase().includes(needle)));
     }
     if (idx < 0) return null;
     const [removed] = this.data.facts.splice(idx, 1);
@@ -148,24 +177,54 @@ export class MemoryStore {
     return removed;
   }
 
-  clearFacts(): number {
-    const count = this.data.facts.length;
-    this.data.facts = [];
+  /** Clears what this person can see. Other people's private ones aren't theirs to delete. */
+  clearFacts(viewer: FactViewer = {}): number {
+    const before = this.data.facts.length;
+    this.data.facts = this.data.facts.filter(f => !canSee(f, viewer));
     this.save();
-    return count;
+    return before - this.data.facts.length;
   }
 
-  checkExplicitRemember(speaker: string, text: string): Fact | null {
+  /** Facts saved before she tracked where she heard them. */
+  factsWithoutOrigin(): Fact[] {
+    return this.data.facts.filter(f => !f.origin);
+  }
+
+  setOrigin(id: number, origin: "server" | "dm"): void {
+    const f = this.data.facts.find(x => x.id === id);
+    if (!f) return;
+    f.origin = origin;
+    this.save();
+  }
+
+  checkExplicitRemember(speaker: string, text: string, from: { userId?: string; dm?: boolean } = {}): Fact | null {
     const m = text.match(/^\s*(?:please\s+)?(?:remember(?:\s+that)?|don'?t\s+forget(?:\s+that)?|keep\s+in\s+mind(?:\s+that)?)\s+(.{5,200})$/i);
     if (!m) return null;
     const body = m[1].trim().replace(/^(?:i\s+am|i'm)\b/i, speaker + " is").replace(/^i\b/i, speaker).replace(/\bmy\b/gi, speaker + "'s");
-    return this.addFact(speaker, body);
+    return this.addFact(speaker, body, from);
   }
 
-  memoryPromptSection(botName: string): string {
-    if (!this.data.facts.length) return "";
-    const recent = this.data.facts.slice(-18).map(f => `- ${f.text} (from ${f.speaker})`).join("\n");
-    return `\nThings ${botName} remembers about people in this server (use naturally when relevant, don't force them into every message):\n${recent}`;
+  /**
+   * The facts worth having in mind right now: about the people in this conversation, or about what's
+   * being said. Everything she ever saved would only crowd out the conversation.
+   */
+  memoryPromptSection(botName: string, now: FactViewer & { said?: string; people?: string[] } = {}): string {
+    const visible = this.data.facts.filter(f => canSee(f, now));
+    const keys = (t: string) => new Set((t.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) || []).filter(w => !STOPWORDS.has(w)));
+    const said = keys(now.said || "");
+    const picked = now.said === undefined ? visible.slice(-18) : visible
+      .map((f, i) => {
+        const about = (f.userId && f.userId === now.userId ? 2 : 0) + ((now.people || []).some(p => p === f.speaker) ? 1 : 0);
+        const shared = [...keys(f.text)].filter(w => said.has(w)).length;
+        return { f, i, score: about + shared * 3 };
+      })
+      .filter(x => x.score > 0)
+      .sort((x, y) => y.score - x.score || y.i - x.i)
+      .slice(0, 6)
+      .map(x => x.f);
+    if (!picked.length) return "";
+    const lines = picked.map(f => `- ${f.text} (from ${f.speaker}${f.origin === "server" ? "" : ", told you in private"})`).join("\n");
+    return `\nThings ${botName} remembers (use naturally when relevant, don't force them into every message):\n${lines}`;
   }
 
   setStyleEnabled(enabled: boolean): void {
@@ -344,7 +403,7 @@ export function sanitizeStyleSample(text: string, botName = "Asa"): string {
 export const store = new MemoryStore();
 
 let extracting = false;
-export async function maybeExtractMemoryFact(speaker: string, text: string): Promise<void> {
+export async function maybeExtractMemoryFact(speaker: string, text: string, from: { userId?: string; dm?: boolean } = {}): Promise<void> {
   const clean = sanitizeLine(text);
   if (clean.length < 22 || extracting) return;
   if (!/\b(?:i|i'm|im|my|mine|we|our|favorite|fav|main|play|work|live|hate|love|allergic|prefer|birthday|called)\b/i.test(clean)) return;
@@ -376,8 +435,9 @@ export async function maybeExtractMemoryFact(speaker: string, text: string): Pro
     if (!r.ok) return;
     const data = (await r.json()) as { message?: { content?: string } };
     const parsed = JSON.parse(data.message?.content || "{}") as { fact?: string | null };
-    if (typeof parsed.fact === "string" && parsed.fact.trim().length >= 8) {
-      store.addFact(speaker, parsed.fact.trim());
+    // Nothing about health, family, money and so on, the same as in profiles. "Remember that..." is their own choice.
+    if (typeof parsed.fact === "string" && parsed.fact.trim().length >= 8 && !sensitiveNote(parsed.fact)) {
+      store.addFact(speaker, parsed.fact.trim(), from);
     }
   } catch {
     // Background memory extraction is best-effort and never interrupts chat.

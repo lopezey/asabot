@@ -19,6 +19,7 @@ test("only the opinions that come up are used", () => {
   assert.match(opinionsPrompt(opinionsAbout("whats your favorite game", parsePersona(DEFAULT_PERSONA))), /about favorite game, disco elysium/);
   const lag = opinionsAbout("that was lag", parsePersona(DEFAULT_PERSONA));
   assert.ok(readsFromFile("lag: people who blame lag just need to aim better", lag) && readsFromFile("People who blame lag just need to aim better.", lag));
+  assert.ok(!readsFromFile("spaghetti with extra garlic butter", opinionsAbout("whats ur favorite food", parsePersona(DEFAULT_PERSONA))), "a favorite is supposed to match");
   assert.ok(!readsFromFile("lag don't make you miss every shot", lag));
 });
 

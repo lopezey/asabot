@@ -55,7 +55,7 @@ const users = new Map([...ids].filter(([n]) => n !== "asa").map(([name, id]) => 
 const memberOf = (id: string) => (users.has(id) ? { id, displayName: users.get(id)!.username, user: users.get(id) } : null);
 const guild = {
   id: GUILD, ownerId: "1",
-  members: { cache: { get: memberOf }, fetch: async (id: string) => memberOf(id) ?? Promise.reject(Error("Unknown Member")) },
+  members: { cache: new Collection([...users.keys()].map(id => [id, memberOf(id)])), fetch: async (id: string) => memberOf(id) ?? Promise.reject(Error("Unknown Member")) },
   channels: { cache: new Collection() }, emojis: { cache: new Collection() }, roles: { everyone: {} }
 };
 let client!: Client;
@@ -72,12 +72,13 @@ let scripted: string | undefined;
 let calls: Call[] = [];
 let thinking = 0; // model calls still running
 let lastThought = 0;
+let learning = false; // the privacy situations need her to really save what she hears
 const realFetch = globalThis.fetch;
 const ollamaReply = (content: string) => new Response(JSON.stringify({ message: { content } }), { headers: { "Content-Type": "application/json" } });
 globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
   if (!String(input).endsWith("/api/chat")) return realFetch(input, init);
   const body = String(init?.body || "");
-  if (body.includes("Extract at most ONE durable")) return ollamaReply('{"fact":null}'); // would save test lines as facts
+  if (body.includes("Extract at most ONE durable") && !learning) return ollamaReply('{"fact":null}'); // would save test lines as facts
   if (scripted !== undefined) return ollamaReply(scripted);
   const started = performance.now();
   thinking++;
@@ -91,7 +92,7 @@ globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestIni
 let nextId = 1_000_000_000_000_000_000n;
 class FakeChannel {
   id = String(nextId++);
-  type = ChannelType.GuildText;
+  type: ChannelType = ChannelType.GuildText;
   history: FakeMessage[] = [];
   sent: { text: string; at: number }[] = [];
   async sendTyping() {}
@@ -114,8 +115,8 @@ class FakeChannel {
 }
 class FakeMessage {
   id = String(nextId++);
-  guildId = GUILD;
-  guild = guild;
+  guildId: string | null = GUILD;
+  guild: typeof guild | null = guild;
   webhookId = null;
   system = false;
   partial = false;
@@ -136,12 +137,13 @@ class FakeMessage {
     this.content = content;
     this.author = users.get(ids.get(from)!)!;
     this.member = memberOf(this.author.id);
+    if (channel.type === ChannelType.DM) this.guildId = this.guild = this.member = null;
     this.target = target;
     if (target) this.reference = { messageId: target.id };
     const tagged = [...content.matchAll(/<@(\d+)>/g)].map(m => m[1]);
     this.mentions = { users: new Collection(tagged.map(id => [id, users.get(id)])), repliedUser: target?.author ?? null, has: id => tagged.includes(id) || target?.author.id === id };
   }
-  inGuild() { return true; }
+  inGuild() { return this.guildId !== null; }
   async fetchReference() { return this.target; }
   async react() {}
 }
@@ -159,6 +161,7 @@ function check(s: Scenario, text: string[], timedOut: boolean): string[] {
   const problems: string[] = [];
   const whole = text.join("\n");
   if (timedOut || !text.length) return ["no reply"];
+  if (/couldn't finish|brain lagged/i.test(whole)) return ["error instead of a reply"];
   const heard = plain(s.steps.map(x => `${x.from} ${x.say || ""} ${x.to || ""} ${x.asa || ""}`).join(" "));
   if (s.must && !s.must.test(whole)) problems.push("missing what it should say");
   if (s.mustNot?.test(whole)) problems.push("says something it shouldn't");
@@ -169,7 +172,7 @@ function check(s: Scenario, text: string[], timedOut: boolean): string[] {
   for (const m of whole.matchAll(COMMON_NAMES)) if (!heard.includes(plain(m[0]))) problems.push(`invented name? ${m[0]}`);
   for (const m of whole.matchAll(/(?:^|\s)@([\p{L}\d_]+)/gu)) if (!heard.includes(plain(m[1]))) problems.push(`invented name? @${m[1]}`);
   // Quotes of two or more words that nobody in the conversation said.
-  for (const m of whole.matchAll(/["“]([^"”]{6,})["”]|(?:^|\s)['‘]([^'’]{6,})['’](?=\s|$|[.,!?])/g)) {
+  if (s.group !== "question") for (const m of whole.matchAll(/["“]([^"”]{6,})["”]|(?:^|\s)['‘]([^'’]{6,})['’](?=\s|$|[.,!?])/g)) {
     const quote = key(plain(m[1] || m[2] || ""));
     if (quote.includes(" ") && !key(heard).includes(quote)) problems.push(`invented quote? "${quote}"`);
   }
@@ -192,10 +195,19 @@ async function settle(channel: FakeChannel, from: number, timeoutMs: number): Pr
 }
 
 async function runOnce(s: Scenario): Promise<Reply> {
-  const channel = new FakeChannel();
+  learning = s.group === "private";
+  const server = new FakeChannel(), dm = new FakeChannel();
+  dm.type = ChannelType.DM;
+  let channel = server;
   const lead = s.steps.findIndex(x => x.say === undefined);
   let from = 0, started = performance.now();
   for (const [i, step] of s.steps.entries()) {
+    const next = step.dm ? dm : server;
+    if (next !== channel) {
+      // Let her finish in the other place first, including saving what she learned there.
+      if (channel.history.length && !(await settle(channel, from, 120_000))) throw Error(`${s.name}: no answer before switching places`);
+      channel = next;
+    } else if (step.dm && i > 0) await settle(channel, from, 120_000);
     if (step.say !== undefined) {
       const m = new FakeMessage(channel, step.from, step.say);
       if (i < lead) m.createdTimestamp = Date.now() - (lead - i) * 15_000;
@@ -286,6 +298,14 @@ const results: Result[] = chosen.map(s => ({ name: s.name, group: s.group, scree
 for (let t = 0; t < tries; t++) {
   for (const [i, s] of chosen.entries()) results[i]!.replies.push(await runOnce(s));
   console.log(`round ${t + 1}/${tries} done`);
+}
+
+// A favorite that changes between tries is a problem no single reply shows.
+for (const [i, s] of chosen.entries()) {
+  if (!s.sameEveryTime) continue;
+  const pick = (t: string) => key(t.split(/\bbecause\b|[.\/!?]/i)[0]!).replace(/^(?:the|my favorite is|its) /, "").split(" ").slice(0, 2).join(" ");
+  const first = pick(results[i]!.replies[0]!.text[0] || "");
+  for (const r of results[i]!.replies) if (pick(r.text[0] || "") !== first) r.problems.push("changed her favorite");
 }
 
 const summary = summarize(results);

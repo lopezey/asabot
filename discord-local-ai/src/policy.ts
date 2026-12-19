@@ -200,6 +200,11 @@ const SHORTHAND:[RegExp,string][]=[
 // "nah thats real" reads like a no to her model, which then switched sides to argue.
 const AGREES=/^(?:(?:nah|no|yo|yeah|bro|ngl|lowkey|fr|damn|ok|asa)[,\s]+)*(?:(?:that'?s|that|ts|ur|you'?re|u|youre)\s+(?:is\s+|so\s+|actually\s+|lowkey\s+)*(?:real|facts?|true|valid|right|fair)|real|facts|true|exactly|agreed|fr+|so\s+true|fair\s+enough|good\s+point)\b[\s.!]*(?:(?:asa|bro|tho|though|fr|ngl|lol|lmao)[\s.!]*)*$/i;
 export function agreesWithHer(text:string):boolean{return AGREES.test(text.trim())}
+/** The one thing her model always says back to "whats good", and echoing their own message. */
+export function cannedOrEcho(reply:string, said:string):boolean{
+  const key=sameKey(reply.replace(/\basa\b/gi,"")), theirs=sameKey(said.replace(/\basa\b/gi,""));
+  return /\bjust (?:vib|chill)in/i.test(reply)||(theirs.split(" ").length>=4&&key===theirs);
+}
 /** Asking what happened in the chat ("who said they cant play", "what day was my exam again"). */
 export function asksAboutChat(text:string):boolean{
   return /\bwho\s+(?:said|asked|told|mentioned|wanted|posted|was\s+(?:it|that))\b|\b(?:what|when|where|which|why)\s+(?:\p{L}+\s+)?did\s+(?:i|he|she|they|we|u|you|\p{L}+)\s+(?:just\s+)?(?:say|ask|mean|tell)\b|\b(?:what|when|which|who|where)\b.*\bagain\W*$|\bremind\s+me\s+(?:what|who|when|which)\b/iu.test(text);
@@ -325,6 +330,8 @@ const sameWord=(x:string,y:string)=>x===y||(x.length>3&&y.length>3&&x.slice(0,4)
  * because the model asked to judge this rejected word-for-word quotes.
  */
 export function inventedReason(reply:string, people:PersonFacts[], question:string):boolean{
+  // Saying she doesn't know isn't a claim.
+  if(/\b(?:no (?:idea|clue)|idk|don'?t know|dunno|not sure|never (?:tell|told|say|said|mention)|haven'?t (?:heard|seen)|couldn'?t tell|ask (?:them|him|her))\b/i.test(reply.replace(/’/g,"'")))return false;
   const names=new Set(people.flatMap(p=>contentWords(p.name)));
   const asked=contentWords(question);
   const claim=[...new Set(contentWords(reply))].filter(w=>!names.has(w)&&!asked.some(q=>sameWord(q,w)));
@@ -340,6 +347,37 @@ export function isOnlyName(reply:string, names:string[]):boolean{
   const plain=(t:string)=>t.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
   return names.some(n=>plain(n)===plain(reply));
 }
+/** The friend a message is about, if it names one ("any news about juno"). Never someone to search the web for. */
+export function friendMentioned(text:string, names:string[]):string|null{
+  const plain=(t:string)=>" "+t.normalize("NFD").replace(/[\u0300-\u036f'’]/g,"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim()+" ";
+  const said=plain(text).replace(/(\w{3,})s /g,"$1s $1 "); // "junos job" names juno
+  for(const n of names){
+    const full=plain(n), short=full.replace(/ \d+ $/," ");
+    if(short.trim().length>=3&&(said.includes(full)||said.includes(short)))return n;
+  }
+  return null;
+}
+/** Asking what a friend is like or up to: "what does dizzy do for fun", "any news about juno", "what do u know about me". */
+export function asksAboutFriend(text:string, names:string[], speaker:string):string|null{
+  if(!/\bwhat(?:'?s|\s+(?:does|is|has|are|did|do))\b|\bany\s+(?:news|updates?)\b|\btell\s+me\s+about\b|\bwho\s+is\b|\bwhere(?:'?s|\s+(?:is|does|has))\b|\bhow(?:'?s|\s+(?:is|has))\b/i.test(text))return null;
+  if(/\b(?:know|remember|think)\s+(?:about|of)\s+me\b|\babout\s+me\b|\bwhat\s+do\s+i\s+(?:like|play|main)\b/i.test(text))return speaker;
+  return friendMentioned(text,names.filter(n=>n!==speaker));
+}
+export function friendFacts(p:PersonFacts, asker:string):string{
+  const facts=[...p.notes.slice(0,8),...p.said.slice(-5).map(t=>`said "${t.replace(/\s+/g," ").slice(0,120)}"`)];
+  const who=p.name===asker?`${p.name} (they're asking about themselves, so say you)`:p.name;
+  return facts.length?`\nThis is everything you know about ${who}: ${facts.join("; ")}. Answer from that only. If it doesn't answer the question, say you don't know.`:
+    `\n${p.name===asker?`${p.name} is asking about themselves`:`${p.name} is a friend from this server`}, but you haven't heard anything about that. Say so in your own way, like a friend who's out of the loop. Don't guess what they do, like or said.`;
+}
+const NO_CLUE=["no clue, ask them","idk {name} never tells me anything","couldn't tell you, {name} keeps me in the dark","haven't heard a thing about {name}","no idea, go bother {name} about it",
+  "nothing new from {name} that i know of","you'd have to ask {name}","if {name} has news they didn't tell me"];
+/** What she says about a friend when she has nothing. Her model said "juno who? never heard of them". */
+export function noClue(friend:string, recent:string[], random=Math.random()):string{
+  const plain=friend.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/\s+\d+$/,"");
+  return at(unused(NO_CLUE.map(l=>l.replace("{name}",plain)),recent,l=>l),random);
+}
+const SELF_CLUELESS=["not much yet, you gotta talk more","barely anything, you're mysterious like that","nothing juicy yet","still figuring you out"];
+export function knowsNothingOfYou(recent:string[], random=Math.random()):string{return at(unused(SELF_CLUELESS,recent,l=>l),random)}
 const GENDERED=/\b(?:he|she|his|her|hers|him|he'?s|she'?s)\b/i;
 /** She called someone he or she when nothing in the chat said so. */
 export function guessesGender(reply:string, context:string):boolean{

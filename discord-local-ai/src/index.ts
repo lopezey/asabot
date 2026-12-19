@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { downsample, upsample, rms } from "./audio.ts";
 import { health, transcribe, synthesize, generate, chatReply, warmModel, describeImage, chatTimeoutMs, promptBudget, model as activeModel, setActiveModel, listInstalledModels, type Message } from "./local.ts";
 import { shouldReply, cleanSpeech, cleanChatReply, stripBotMention, silenceMs, settleMs,
-  addressedToBot, followsUpBot, otherTags, pickOpenQuestion, stripLeadingAddress, asksToNameSomeone, turnNote, weirdMood, weirdMessage, bodyQuestion, weirdComeback, casualAngle, soundsRepeated, seriousMessage, asksHerTaste, asksAboutChat, emptyComeback, peopleFacts, inventedReason, isOnlyName, guessesGender, dropAskerName, fixThey, strayScript, THEY_PROMPT, nameOnly, moreComing, type PersonFacts, joinReactionChance, parseReactionChoice, botMayReply, splitIntoBursts, typingDelayMs, shouldChimeIn, isSkip,
+  addressedToBot, followsUpBot, otherTags, pickOpenQuestion, stripLeadingAddress, asksToNameSomeone, turnNote, weirdMood, weirdMessage, bodyQuestion, weirdComeback, casualAngle, soundsRepeated, seriousMessage, asksHerTaste, asksAboutChat, emptyComeback, peopleFacts, inventedReason, isOnlyName, guessesGender, friendMentioned, asksAboutFriend, friendFacts, noClue, knowsNothingOfYou, cannedOrEcho, dropAskerName, fixThey, strayScript, THEY_PROMPT, nameOnly, moreComing, type PersonFacts, joinReactionChance, parseReactionChoice, botMayReply, splitIntoBursts, typingDelayMs, shouldChimeIn, isSkip,
   spokenText, systemPrompt, textSystemPrompt, silverContext, helpText, type Mode, type Utterance } from "./policy.ts";
 import { audioReady, watchConnection } from "./connection.ts";
 import { AmphionCall } from "./amphion/call.ts";
@@ -26,7 +26,7 @@ import { needsWebSearch, webSearch, formatSearchContext, fetchImageAsBase64,
   decodeAudioUrlTo16kPcm } from "./media.ts";
 import { computeWrapped, formatWrapped, monthPeriod, yearPeriod, dueRecaps, loadWrappedState, saveWrappedState, type Period, type Award } from "./wrapped.ts";
 import { persona, opinionsPrompt, favoriteAsked, readsFromFile } from "./persona.ts";
-import { profiles, profileBuildPrompt, parseProfileAnswer, sanitizeNotes, profilesPromptSection, pickCallback, dueForRefresh } from "./profiles.ts";
+import { profiles, profileBuildPrompt, parseProfileAnswer, sanitizeNotes, groundedNotes, tellingMessages, wordsTheyReturnTo, TOPIC_PROMPT, parseTopics, signatureSayings, profilesPromptSection, pickCallback, dueForRefresh } from "./profiles.ts";
 import { reactionLog, scanChannelReactions, type ReactableMessage } from "./reactlog.ts";
 import { pickRound, scoreRound, loadScores, saveScores, leaderboard } from "./whosaid.ts";
 import { butlerConfig, takeSnapshot, describeSnapshot, diffAlerts, newAlertMemory, asksAboutServer, type Snapshot } from "./butler.ts";
@@ -252,8 +252,8 @@ class Call {
             if(this.pending.length>12)this.pending.shift();
             if(!isTestRun){
               if(!corpus.isOptedOut(job.id))store.observeUtterance(text,"voice",name);
-              store.checkExplicitRemember(job.name,text);
-              void maybeExtractMemoryFact(job.name,text);
+              store.checkExplicitRemember(job.name,text,{userId:job.id});
+              void maybeExtractMemoryFact(job.name,text,{userId:job.id});
             }
           }
         }catch(err){if(this.ready){this.issue="Transcription failed";console.error(this.issue,(err as Error).message)}}
@@ -288,7 +288,7 @@ class Call {
     try {
       const combinedSaid=turns.map(t=>t.text).join(" ");
       const searchResults=!isTestRun&&needsWebSearch(combinedSaid)?await webSearch(combinedSaid,signal):[];
-      const sys=systemPrompt(name)+(isTestRun?"":store.memoryPromptSection(name)+store.stylePromptSection("voice",corpus.size<200)+(store.styleEnabled?corpus.promptSection(combinedSaid,{k:6}):""))+formatSearchContext(searchResults);
+      const sys=systemPrompt(name)+(isTestRun?"":store.memoryPromptSection(name,{said:combinedSaid})+store.stylePromptSection("voice",corpus.size<200)+(store.styleEnabled?corpus.promptSection(combinedSaid,{k:6}):""))+formatSearchContext(searchResults);
       const messages:Message[]=[{role:"system",content:sys+silverContext(combinedSaid)},...this.memory];
       for await(const chunk of generate(messages,signal)){
         if(signal.aborted||!this.ready)break;
@@ -388,24 +388,26 @@ async function handle(i:ChatInputCommandInteraction){
   if(i.commandName==="memory"){
     const action=i.options.getString("action",true);
     const text=(i.options.getString("text",false)||"").trim();
+    // Only they see the answer, so it can include what they told her in private. Nobody else's.
+    const me={userId:i.user.id,speaker:member.displayName,dm:true};
     if(action==="view"){
-      const facts=store.listFacts();
+      const facts=store.listFacts(me);
       if(!facts.length)return reply("No saved memories yet. Tell me `remember that ...` or use `/memory action:Remember`.");
-      const lines=facts.slice(-25).map(f=>`#${f.id} (${f.speaker}): ${f.text}`).join("\n");
-      return reply(`**Saved memories (${facts.length}):**\n${lines}`.slice(0,1950));
+      const lines=facts.slice(-25).map(f=>`#${f.id} (${f.speaker}): ${f.text}${f.origin==="server"?"":" 🔒"}`).join("\n");
+      return reply(`**Saved memories (${facts.length}):**\n${lines}`.slice(0,1880)+(facts.some(f=>f.origin!=="server")?"\n🔒 told to me in private: only you see it, and I won't bring it up in the server":""));
     }
     if(action==="remember"){
       if(!text)return reply("Provide `text` with what you want me to remember.");
-      const added=store.addFact(member.displayName,text);
+      const added=store.addFact(member.displayName,text,{userId:i.user.id});
       return reply(added?`Remembered (#${added.id}): ${added.text}`:"I already have that saved.");
     }
     if(action==="forget"){
       if(!text)return reply("Provide `text` with the `#id` or keyword to forget.");
-      const removed=store.removeFact(text);
+      const removed=store.removeFact(text,me);
       return reply(removed?`Forgot #${removed.id}: ${removed.text}`:"Couldn't find a matching memory.");
     }
     if(action==="clear"){
-      const n=store.clearFacts();
+      const n=store.clearFacts(me);
       return reply(`Cleared ${n} saved memories.`);
     }
   }
@@ -779,8 +781,9 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       // She should know when it's another AI talking, so she answers it like one.
       const speaker=((msg.member?.displayName||msg.author.globalName||msg.author.username).slice(0,48)+(fromBot?" (another AI bot)":""));
       if(!isTestRun&&!chimeIn&&!fromBot&&!batch?.learned&&said!=="[sent an attachment]"&&said!=="What's going on in this image?"){
-        if(!corpus.isOptedOut(msg.author.id))store.observeUtterance(said,incomingVoiceNote?"voice":"text",name);
-        store.checkExplicitRemember(speaker,said);
+        // How people write is learned from the server only: those samples are shown to her there.
+        if(msg.inGuild()&&!corpus.isOptedOut(msg.author.id))store.observeUtterance(said,incomingVoiceNote?"voice":"text",name);
+        store.checkExplicitRemember(speaker,said,{userId:msg.author.id,dm:!msg.inGuild()});
         if(batch)batch.learned=true;
       }
 
@@ -863,8 +866,10 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
         if(describedImages.size>200)describedImages.delete(describedImages.values().next().value!);
       }
       const serverInfo=!isTestRun&&!chimeIn?await serverContextFor(said,msg.author.id):"";
-      // Her own taste and what was said in here aren't on the web.
-      const lookItUp=!asksHerTaste(said)&&!asksAboutChat(said);
+      // Her own taste, her friends and what was said in here aren't on the web.
+      const knownNames=[...new Set([...others.map(l=>l.speaker),...[...memberNames.values()].map(m=>m.name),
+        ...(msg.guild??client.guilds.cache.get(guildId!))?.members.cache.filter(m=>!m.user.bot).map(m=>m.displayName)??[]])].filter(Boolean);
+      const lookItUp=!asksHerTaste(said)&&!asksAboutChat(said)&&!friendMentioned(said,knownNames);
       const searchResults=!isTestRun&&!serverInfo&&lookItUp&&needsWebSearch(said)?await webSearch(said):[];
       const now=Date.now();
       for(const [key,thread] of chatThreads){
@@ -890,17 +895,24 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       const people:PersonFacts[]=naming?[...new Map(others.map(l=>[l.authorId,l.speaker])).entries()].map(([id,who])=>({name:who,
         said:others.filter(l=>l.authorId===id).map(l=>l.text),notes:(profiles.get(id)?.notes||[]).map(n=>n.text)})):[];
       if(naming&&!fromBot&&!people.some(p=>p.name===speaker))people.push({name:speaker,said:[],notes:(profiles.get(msg.author.id)?.notes||[]).map(n=>n.text)});
+      // "what does dizzy do for fun": from her notes and what they said, or she doesn't know.
+      const friend=!naming&&!asksAboutChat(said)&&!fromBot&&!chimeIn?asksAboutFriend(said,knownNames,speaker):null;
+      const friendId=friend===speaker?msg.author.id:others.find(l=>l.speaker===friend)?.authorId??[...memberNames].find(([,m])=>m.name===friend)?.[0]??
+        (msg.guild??client.guilds.cache.get(guildId!))?.members.cache.find(m=>m.displayName===friend)?.id;
+      const about:PersonFacts|null=friend?{name:friend,said:others.filter(l=>l.speaker===friend).map(l=>l.text),notes:[
+        ...(friendId&&profiles.get(friendId)?.notes||[]).map(n=>n.text),
+        ...store.listFacts({userId:msg.author.id,speaker,dm:!msg.inGuild()}).filter(f=>f.speaker===friend||f.userId===friendId).map(f=>f.text)]}:null;
       for(const u of msg.mentions.users.values())if(u.id!==botId)chatNames.push(msg.guild?.members.cache.get(u.id)?.displayName||u.globalName||u.username);
       if(replyingTo)chatNames.push(replyingTo.speaker);
       const sys=textSystemPrompt(name,allowVisual,said+" "+(replyingTo&&replyingTo.speaker!==name?replyingTo.said:""),
           weirdMood(said+" "+(bareReplying?.said||""),recentOwn))+
-        (isTestRun?"":store.memoryPromptSection(name))+known+(naming?peopleFacts(people):"")+examples.section+
+        (isTestRun?"":store.memoryPromptSection(name,{userId:msg.author.id,speaker,dm:!msg.inGuild(),said:said+" "+(replyingTo?.said||""),people:chatNames}))+known+(naming?peopleFacts(people):"")+(about?friendFacts(about,speaker):"")+examples.section+
         formatSearchContext(searchResults)+serverInfo+catchupContext+style+(group?preferences.prompt():"")+silverContext(said,replyingTo?.said)+
         (history.length?CONVERSATION_NOTE:"")+opinionsPrompt(opinions)+
         (chimeIn?"":turnNote({speaker,said,replyingTo,taggedIn:!!bareReplying,afterHers,chat:conversation},name));
       // Everyday banter gets a random way of responding; real questions and lookups are left alone.
       const banter=!chimeIn&&!allowVisual&&!visionImg&&!serverInfo&&!searchResults.length&&!catchupContext&&!bareReplying&&
-        !weirdMessage(said)&&!asksToNameSomeone(said)&&!asksAboutChat(said)&&casualTurn(said,"ok");
+        !weirdMessage(said)&&!asksToNameSomeone(said)&&!asksAboutChat(said)&&!about&&casualTurn(said,"ok");
 
       // Words she keeps reusing across recent replies ("chopped" every time): tell her to give them a rest.
       const ownEarlier=history.filter(m=>m.role==="assistant").map(m=>m.content);
@@ -912,7 +924,10 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       const prompt=(system:string):Message[]=>[{role:"system",content:system},...fitTurns(history,system,liveTurn.content,promptBudget),liveTurn];
       // Looking something up in the chat isn't the time to be creative.
       const heat=asksAboutChat(said)?0:undefined;
-      let rawReply=await chatReply(prompt(replySys),within(chatTimeoutMs),false,heat);
+      // Asked about a friend she has nothing on: no point asking the model to admit it.
+      const nothingOn=about&&!about.said.length&&!about.notes.length;
+      let rawReply=nothingOn?(about.name===speaker?knowsNothingOfYou(recentOwn):noClue(about.name,recentOwn)):
+        await chatReply(prompt(replySys),within(chatTimeoutMs),false,heat);
       const searchReq=rawReply.match(/^\s*\[\[\s*SEARCH\s*:\s*([^\]]+?)\s*\]\]\s*$/i);
       let answerSys=replySys;
       if(searchReq&&lookItUp&&!isTestRun&&process.env.WEB_SEARCH!=="false"){
@@ -948,8 +963,8 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       const contextLines=others.map(l=>l.text);
       // Weird messages get the group's own lines on purpose, so there only her earlier replies count.
       // What someone said is also the right answer when they ask about it, or a reason to pick them.
-      const shownLines=asksAboutChat(said)?[]:weirdMessage(said)||naming?earlierLines:[...earlierLines,...examples.lines,...contextLines];
-      const repeats=(text:string)=>allLinesCopied(text,shownLines)||reusedWords(text,overused,said).length>0||emptyComeback(text)||strayScript(text,said)||readsFromFile(text,opinions)||((banter||weirdMessage(said)||chimeIn)&&!seriousMessage(said)&&!asksHerTaste(said)&&soundsRepeated(text,recentOwn)); // facts, sympathy and her favorites may repeat
+      const shownLines=asksAboutChat(said)?[]:weirdMessage(said)||naming||about?earlierLines:[...earlierLines,...examples.lines,...contextLines];
+      const repeats=(text:string)=>allLinesCopied(text,shownLines)||reusedWords(text,overused,said).length>0||emptyComeback(text)||strayScript(text,said)||cannedOrEcho(text,said)||readsFromFile(text,opinions)||((banter||weirdMessage(said)||chimeIn)&&!seriousMessage(said)&&!asksHerTaste(said)&&soundsRepeated(text,recentOwn)); // facts, sympathy and her favorites may repeat
       // Compare only casual drafts. Never shorten or replace a substantive answer for style.
       const compare=group && !allowVisual && !visionImg && !searchResults.length && !catchupContext &&
         banter && casualTurn(said,out) ? group : undefined;
@@ -989,6 +1004,10 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
           out=again&&!inventedReason(again,people,question)?again:nameOnly(again||out,names);
         }
         out=finish(out);
+      }
+      if(about&&inventedReason(out,[about],said)){
+        const again=await neutral(cleanChatReply(await chatReply(prompt(baseSys+"\nYour last try made something up about them. Say only what's listed, or that you don't know."),within(chatTimeoutMs),false,0.3).catch(()=>"")));
+        out=again&&!inventedReason(again,[about],said)?again:about.name===speaker?knowsNothingOfYou(recentOwn):noClue(about.name,recentOwn);
       }
       if(stop?.aborted)return; // they added something: start over with it
       const draft=out;
@@ -1050,13 +1069,15 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
         }
       }
 
-      if(!isTestRun&&!fromBot&&!opinions.length&&favoriteAsked(said))persona.decide(said,out);
-      if(!isTestRun&&!fromBot)void maybeExtractMemoryFact(speaker,said);
+      if(!isTestRun&&!fromBot&&msg.inGuild()&&!opinions.length&&favoriteAsked(said))persona.decide(said,out);
+      if(!isTestRun&&!fromBot)void maybeExtractMemoryFact(speaker,said,{userId:msg.author.id,dm:!msg.inGuild()});
     }catch(err){
       if(stop?.aborted&&!batch?.sent)return;
       if(batch)batch.sent=true;
       console.error("Chat reply failed:",(err as Error).message);
-      const content=err instanceof ImageRefusedError?REFUSE_LINE:err instanceof ImageCooldownError?COOLDOWN_LINE:"Couldn't finish that right now — "+(err as Error).message.slice(0,180);
+      // The details are in the log; nobody in the chat needs a stack of code.
+      const content=err instanceof ImageRefusedError?REFUSE_LINE:err instanceof ImageCooldownError?COOLDOWN_LINE:
+        /timeout|abort/i.test((err as Error).name+(err as Error).message)?"that took me way too long, ask me again":"my brain lagged, say that again in a sec";
       if(!chimeIn)await channel.send({content,allowedMentions:{parse:[]}})
         .catch(()=>{});
     }
@@ -1447,7 +1468,7 @@ async function telegramReply(m:TelegramIncoming):Promise<TelegramReply>{
     }
     if(!said)said=photo?"What's going on in this image?":"Hey!";
     said=said.slice(0,700);
-    store.checkExplicitRemember(speaker,said);
+    store.checkExplicitRemember(speaker,said,{userId:m.discordUserId,dm:true});
     if(asksForVisual(said)&&sexualImageRequest(said))return {text:REFUSE_LINE};
     const thread=chatThreads.get(key)?.messages||[];
     const userTurn:Message={role:"user",content:JSON.stringify({speaker,said,...(picture?{picture_they_shared:picture}:{})})};
@@ -1473,7 +1494,7 @@ async function telegramReply(m:TelegramIncoming):Promise<TelegramReply>{
     const examples=learnStyle?corpus.examplesFor(said):{section:"",lines:[] as string[]};
     const group=learnStyle?corpus.styleModel():undefined;
     const style=(group?(group.prompt()||store.stylePromptSection("text",false)):"")+store.emojiPromptHint();
-    let sys=textSystemPrompt(name,false,said,weirdMood(said,recentOwn))+store.memoryPromptSection(name)+await knownPeopleSection([m.discordUserId],m.discordUserId)+examples.section+formatSearchContext(searchResults)+serverInfo+style+opinionsPrompt(persona.about(said))+TELEGRAM_NOTE;
+    let sys=textSystemPrompt(name,false,said,weirdMood(said,recentOwn))+store.memoryPromptSection(name,{userId:m.discordUserId,speaker,dm:true,said,people:[speaker]})+await knownPeopleSection([m.discordUserId],m.discordUserId)+examples.section+formatSearchContext(searchResults)+serverInfo+style+opinionsPrompt(persona.about(said))+TELEGRAM_NOTE;
     let raw=await chatReply([{role:"system",content:sys},...thread,liveTurn],AbortSignal.timeout(chatTimeoutMs));
     const searchReq=raw.match(/^\s*\[\[\s*SEARCH\s*:\s*([^\]]+?)\s*\]\]\s*$/i);
     if(searchReq&&process.env.WEB_SEARCH!=="false"){
@@ -1482,7 +1503,7 @@ async function telegramReply(m:TelegramIncoming):Promise<TelegramReply>{
     }
     const out=cleanChatReply((extractEmbeddedImagine(raw)?.cleanReply??raw).replace(/\[\[\s*SEARCH\s*:[^\]]*\]\]/gi,"")).trim()||"lol";
     chatThreads.set(key,{updated:Date.now(),telegram:true,messages:[...thread,userTurn,{role:"assistant" as const,content:out}].slice(-16)});
-    void maybeExtractMemoryFact(speaker,said);
+    void maybeExtractMemoryFact(speaker,said,{userId:m.discordUserId,dm:true});
     return {text:out};
   });
   chatChain=run.then(()=>{},()=>{});
@@ -1511,6 +1532,36 @@ async function scanReactionHistory(guild:Guild){
       .catch(err=>{console.warn(`Reaction scan of #${ch.name} stopped: ${(err as Error).message}`);return 0});
   }
   if(total)console.log(`Reaction scan: read ${total} messages; ${reactionLog.size} have reactions.`);
+}
+
+// ---- Old memories without an origin ----
+
+/**
+ * Facts saved before she tracked where she heard them count as private. If the same person said
+ * something like it in the server around that time, it was never a secret. Runs once.
+ */
+async function placeOldFacts(guild:Guild){
+  const old=store.factsWithoutOrigin();
+  if(!old.length)return;
+  const me=guild.members.me||await guild.members.fetchMe().catch(()=>null);
+  if(!me)return;
+  const channels=[...guild.channels.cache.values()].filter(ch=>ch.type===ChannelType.GuildText&&ch.permissionsFor(me)?.has(["ViewChannel","ReadMessageHistory"]));
+  const keys=(t:string):string[]=>t.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu)||[];
+  let found=0;
+  for(const f of old){
+    let inServer=false;
+    for(const ch of channels){
+      if(!("messages" in ch)||inServer)continue;
+      const around=String((BigInt(f.addedAt)-1420070400000n)<<22n); // a message id for that moment
+      const near=await ch.messages.fetch({limit:40,around}).catch(()=>null);
+      inServer=[...near?.values()||[]].some(m=>Math.abs(m.createdTimestamp-f.addedAt)<5*60_000&&!m.author.bot&&
+        (m.member?.displayName||m.author.globalName||m.author.username)===f.speaker&&keys(m.content).some(w=>keys(f.text).includes(w)&&!f.speaker.toLowerCase().includes(w)));
+      await delay(250);
+    }
+    store.setOrigin(f.id,inServer?"server":"dm");
+    if(inServer)found++;
+  }
+  console.log(`Old memories: ${found} of ${old.length} were said in the server; the rest are now private to whoever told her.`);
 }
 
 // ---- Profiles ----
@@ -1547,17 +1598,24 @@ async function refreshProfiles(guild:Guild){
   const names=await namesFor(guild,due);
   for(const id of due){
     if(!names.get(id))continue; // left the server
-    const theirs=msgs.filter(e=>e.authorId===id).slice(-40);
+    const all=msgs.filter(e=>e.authorId===id), rest=msgs.filter(e=>e.authorId!==id);
     const current=profiles.get(id)?.notes||[];
-    const run=chatChain.then(()=>chatReply([
-      {role:"system",content:profileBuildPrompt(name)},
-      {role:"user",content:JSON.stringify({name:names.get(id),current_notes:current.map(n=>({text:n.text,kind:n.kind})),recent_messages:theirs.map(e=>e.text)})}
-    ],AbortSignal.timeout(chatTimeoutMs)));
-    chatChain=run.then(()=>{},()=>{});
-    const answer=await run.catch(err=>{console.warn("Profile update failed:",(err as Error).message);return null});
+    // In the background, behind anyone who's waiting for a reply.
+    const ask=async(system:string,user:unknown):Promise<string|null>=>{
+      const run=chatChain.then(()=>chatReply([{role:"system",content:system},{role:"user",content:JSON.stringify(user)}],AbortSignal.timeout(chatTimeoutMs),false,0.3,700));
+      chatChain=run.then(()=>{},()=>{});
+      return run.catch(err=>{console.warn("Profile update failed:",(err as Error).message);return null});
+    };
+    const words=wordsTheyReturnTo(all,rest);
+    const picked=words.length?await ask(TOPIC_PROMPT,words):"";
+    if(picked===null)continue;
+    const topics=parseTopics(picked,words), theirs=tellingMessages(all,topics);
+    const answer=await ask(profileBuildPrompt(name),{name:names.get(id),current_notes:current.map(n=>({text:n.text,kind:n.kind})),topics,messages:theirs.map(e=>e.text)});
     if(answer===null)continue;
-    const notes=sanitizeNotes(parseProfileAnswer(answer),Date.now(),current);
-    if(notes.length||!current.length)profiles.set(id,notes,theirs[theirs.length-1]?.ts||Date.now());
+    const sayings=signatureSayings(all,rest).map(text=>({text:`says "${text}" a lot`,kind:"style"}));
+    const backed=groundedNotes(parseProfileAnswer(answer),all,topics,Date.now(),names.get(id)||"");
+    const notes=sanitizeNotes([...sayings,...backed],Date.now(),current);
+    if(notes.length||!current.length)profiles.set(id,notes,all[all.length-1]?.ts||Date.now());
   }
 }
 function startProfileBuilder(guild:Guild){
@@ -1592,6 +1650,7 @@ function startExtras(guild:Guild){
   extrasStarted=true;
   startWrappedSchedule(guild);
   startProfileBuilder(guild);
+  void placeOldFacts(guild).catch(err=>console.error("Sorting old memories failed:",(err as Error).message));
   void scanReactionHistory(guild);
   startButler(guild);
   startTelegram();

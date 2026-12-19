@@ -10,7 +10,7 @@
     <img src="https://img.shields.io/badge/Python-3.11-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.11" />
     <img src="https://img.shields.io/badge/.NET-8_Tray_App-512BD4?style=flat-square&logo=dotnet&logoColor=white" alt=".NET 8" />
     <img src="https://img.shields.io/badge/Docker-GHCR_CPU_%26_GPU-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker" />
-    <img src="https://img.shields.io/badge/Tests-116_Passing-2ea44f?style=flat-square" alt="116 Tests Passing" />
+    <img src="https://img.shields.io/badge/Tests-124_Passing-2ea44f?style=flat-square" alt="124 Tests Passing" />
   </p>
 
   <p>
@@ -40,7 +40,7 @@
 | **Who Said It?** | `/whosaid` quotes a real line from a public channel; people guess the author with buttons. 2 points for the first right guess, 1 after, with a saved leaderboard. |
 | **Server Butler** | On Unraid she watches disks (temperature, space, errors), parity checks and Docker containers, and DMs you (only you) when something changes. Ask her "is plex down?" or "what's eating my ram?", or run `/server`. Read-only. |
 | **Her Own Opinions** | Favorites and hot takes live in `data/persona.txt`, one per line, so they stay the same between conversations. Edits apply right away. Asked for a favorite that isn't there, she picks one and writes it down. |
-| **Friend Profiles** | She slowly gets to know each person from what they say in public channels (never DMs): what they're into, their role in the group, running jokes, how they like to be treated, what's going on with them. She uses it to make replies and roasts specific and, now and then, to ask how something went. Health, sexuality, religion, money, family, names, schools, locations and drugs are never kept. `/profile` shows each person their notes, deletes any, or opts out. |
+| **Friend Profiles** | She slowly gets to know each person from what they say in public channels (never DMs): what they're into, their role in the group, running jokes, how they like to be treated, what's going on with them. She uses it to make replies and roasts specific and, now and then, to ask how something went. Every note has to be about something they keep coming back to and is checked against what they really wrote. Health, sexuality, religion, politics, race, money, family, relationships, names, schools, locations and drugs are never kept. `/profile` shows each person their notes, deletes any, or opts out. |
 | **Reaction Join-In** | When people react to a message, she may join in: the same emoji, a different one that fits, or nothing if it doesn't land. Never on her own messages. |
 | **Telegram** | Text her from your phone, including voice notes and pictures, with the same memory and personality; the conversation is shared with your Discord DMs. Only linked accounts get answers. |
 | **Native Windows Tray App** | C# / .NET 8 launcher ([`launcher/`](discord-local-ai/launcher)) using a Windows Job Object so Task Manager groups all child processes under **Asa** and exits cleanly together. |
@@ -91,7 +91,7 @@ flowchart LR
 │   ├── launcher/             # .NET 8 Windows tray app (Asa.csproj, Program.cs, asa.ico)
 │   ├── tools/                # Style training, backfill, meme captioning & voice ref scripts
 │   ├── Dockerfile            # Single-container Linux image (:cpu & :latest)
-│   └── tests/                # 116 automated unit & integration tests
+│   └── tests/                # 124 automated unit & integration tests
 ├── docker-compose.yml        # Multi-service Docker Compose setup
 ├── Start Asa.cmd             # Windows direct launcher
 ├── Train Asa.cmd             # Launch local style trainer UI
@@ -113,7 +113,7 @@ flowchart LR
 | `/model` | View installed Ollama models or switch models live without restarting |
 | `/voice` | Switch TTS voice (`asa`, `mina`, `af_heart`, `af_bella`, `af_sarah`, `am_adam`, `am_michael`) |
 | `/mode` | Set voice talkativeness (`active`, `social`, `name`) |
-| `/memory` | View, add, forget, or clear persistent cross-session memories |
+| `/memory` | View, add, forget, or clear what she remembers: the server's memories and your own private ones 🔒 from DMs, which never come up in the server |
 | `/style` | Inspect, scan channel history, feed samples, or toggle style mirroring |
 | `/status` | Show voice connection state, active voice/mode, and reply latency |
 | `/wrapped` | Asa Wrapped for last month, this month, this year, or any past year |

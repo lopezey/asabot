@@ -61,10 +61,10 @@ export function opinionsPrompt(opinions: Opinion[]): string {
     opinions.map(o => `about ${o.label}, ${o.text}`).join("; ") + ".";
 }
 
-/** She pasted the line from the file instead of saying it her own way. */
+/** She pasted a take from the file instead of saying it her own way. A favorite is supposed to match. */
 export function readsFromFile(reply: string, opinions: Opinion[]): boolean {
   const said = words(reply).join(" ");
-  return opinions.some(o => {
+  return opinions.filter(o => !/^fav/i.test(o.label)).some(o => {
     const text = words(o.text).join(" ");
     const label = words(o.label).join(" ");
     return text.split(" ").length > 4 && said.includes(text) && said.length < text.length + label.length + 12;
