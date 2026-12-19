@@ -313,3 +313,27 @@ test("she waits when someone is clearly about to say more", async () => {
   for (const t of ["asa today was actually really bad", "ive been crying all day i feel so alone", "i dont wanna talk to anyone", "i feel like shit"]) assert.ok(seriousMessage(t), t);
   for (const t of ["im crying this game is so bad 😭", "this game is really bad", "i miss the old map"]) assert.ok(!seriousMessage(t), t);
 });
+
+test("she can tell a message to her from a reaction, and a real request to be quiet from a joke", async () => {
+  const { plainlyToHer, pureReaction, toldToHush, emojiBack } = await import("../src/policy.ts");
+  for (const t of ["asa what should i eat", "Asa, rate this", "yo asa", "hey asa whats good", "whats ur take asa", "thanks asa", "asa u there", "asa im bored", "asa does pineapple go on pizza", "asa today was actually really bad", "asa is water wet", "does a hotdog count as a sandwich asa", "asa pizza or tacos", "yo asa kev is cheating", "i miss my dog so much he died asa"]) assert.ok(plainlyToHer(t, "Asa"), t);
+  for (const t of ["asa gave me a good one yesterday", "too bad asa cant play", "i was talking about asa", "blame asa", "asa said that yesterday", "bro asa never shuts up", "i miss when asa was funny", "ask asa something"]) assert.ok(!plainlyToHer(t, "Asa"), t);
+  for (const [t, kind] of [["LMAOOO 😭😭", "laugh"], ["💀", "laugh"], ["im dead", "laugh"], ["thanks asa", "thanks"], ["ty bro", "thanks"], ["same", "agree"], ["facts", "agree"]] as const) assert.equal(pureReaction(t, "Asa"), kind, t);
+  for (const t of ["lmao no way you said that", "thanks but what about tacos", "nah thats cap", "why", "asa", "ok but fr should i"]) assert.equal(pureReaction(t, "Asa"), null, t);
+  for (const t of ["asa shut up", "asa stfu nobody asked you", "asa stop replying to everything"]) assert.ok(toldToHush(t), t);
+  for (const t of ["shut up 😭", "asa shut up lmao", "asa what's up", "shut the door"]) assert.ok(!toldToHush(t), t);
+  assert.match(emojiBack("laugh", 0), /😭/);
+});
+
+test("she only jumps into chats that are open to everyone", async () => {
+  const { openToAll, groupQuestion } = await import("../src/policy.ts");
+  const chat = (...t: string[]) => t.map((text, i) => ({ speaker: i % 2 ? "Juno" : "Dizzy", text, own: false }));
+  for (const c of [chat("im so bored", "what should we play tonight"), chat("pineapple pizza is actually good"), chat("i got chased by a goose today"), chat("is anyone else lagging")]) assert.ok(openToAll(c), c.at(-1)!.text);
+  for (const c of [chat("u picking me up at 6", "yeah ill text u when im outside"), chat("yo whats the wifi password", "check dms"), chat("my dog died", "damn im sorry about that"), chat("lol"), chat("juno did you see that clip"), chat("hop on", "give me 5 min")]) assert.ok(!openToAll(c), c.at(-1)!.text);
+  const { recitesInstructions } = await import("../src/policy.ts");
+  const told = textSystemPrompt("Asa", false, "hi", "");
+  assert.ok(recitesInstructions("For this reply: give a plain honest reaction", told) && recitesInstructions("never invent places you've been or things you did ok", told));
+  assert.ok(recitesInstructions("guess what actually happened, your flashlight is on", told));
+  assert.ok(!recitesInstructions("nah the claymore hits harder and it's just better overall", told));
+  assert.ok(groupQuestion("what should we play tonight") && groupQuestion("best horror movie go") && !groupQuestion("what did you do") && !groupQuestion("i hate mondays"));
+});

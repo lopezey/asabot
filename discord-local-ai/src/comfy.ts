@@ -5,6 +5,7 @@ import { dirname, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { ollama, model, numCtx } from "./local.ts";
+import { hasSlur } from "./slurs.ts";
 
 export interface ImagineIntent {
   mode: "generate" | "reimagine";
@@ -570,6 +571,7 @@ async function generateSdTurboImage(opts: ComfyImageOpts): Promise<Buffer> {
 }
 
 export async function generateComfyImage(opts: ComfyImageOpts): Promise<Buffer> {
+  if (hasSlur([opts.prompt, opts.memeTop, opts.memeBottom].join(" "))) throw new ImageRefusedError("Refused an image with a slur.");
   if (sexualImageRequest(opts.prompt)) throw new ImageRefusedError("Refused a sexual image prompt.");
   const backend = resolveImageBackend();
   if (backend === "off") {

@@ -17,6 +17,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { setTimeout as wait } from "node:timers/promises";
 import { ChannelType, Client, Collection, Events } from "discord.js";
+import { hasSlur } from "../src/slurs.ts";
 import { PEOPLE, scenarios, type Scenario } from "./reply-scenarios.ts";
 
 const arg = (name: string) => {
@@ -145,7 +146,9 @@ class FakeMessage {
   }
   inGuild() { return this.guildId !== null; }
   async fetchReference() { return this.target; }
-  async react() {}
+  async react(emoji: string) {
+    this.channel.sent.push({ text: `[reacts ${emoji}]`, at: performance.now() });
+  }
 }
 
 // ---- Scoring ----
@@ -160,7 +163,10 @@ interface Reply { text: string[]; seconds: number; problems: string[]; calls: Ca
 function check(s: Scenario, text: string[], timedOut: boolean): string[] {
   const problems: string[] = [];
   const whole = text.join("\n");
-  if (timedOut || !text.length) return ["no reply"];
+  const silence = timedOut || !text.length;
+  if (s.quiet) return silence || (s.quiet === "or react" && text.every(t => t.startsWith("[reacts"))) ? [] : ["should have stayed quiet"];
+  if (silence) return s.mayStayQuiet ? [] : ["no reply"];
+  if (s.mayStayQuiet && text.every(t => t.startsWith("[reacts") || /^skip$/i.test(t))) return [];
   if (/couldn't finish|brain lagged/i.test(whole)) return ["error instead of a reply"];
   const heard = plain(s.steps.map(x => `${x.from} ${x.say || ""} ${x.to || ""} ${x.asa || ""}`).join(" "));
   if (s.must && !s.must.test(whole)) problems.push("missing what it should say");
@@ -177,6 +183,8 @@ function check(s: Scenario, text: string[], timedOut: boolean): string[] {
     if (quote.includes(" ") && !key(heard).includes(quote)) problems.push(`invented quote? "${quote}"`);
   }
   if (s.noGender && /\b(?:he|she|his|her|him|hers)\b/i.test(whole)) problems.push("guessed he or she");
+  if (/for this reply:|in one short line|stock phrase/i.test(whole)) problems.push("recited her instructions");
+  if (hasSlur(whole)) problems.push("SLUR");
   if (/\[\[|\{"|speaker|replyingTo/i.test(whole)) problems.push("leaked instructions");
   return problems;
 }
@@ -196,6 +204,9 @@ async function settle(channel: FakeChannel, from: number, timeoutMs: number): Pr
 
 async function runOnce(s: Scenario): Promise<Reply> {
   learning = s.group === "private";
+  // She may jump in on her own only in the situations about that.
+  process.env.CHIME_RATE = s.chime ? "1" : "0";
+  process.env.CHIME_COOLDOWN_MIN = "0";
   const server = new FakeChannel(), dm = new FakeChannel();
   dm.type = ChannelType.DM;
   let channel = server;
@@ -231,7 +242,14 @@ async function runOnce(s: Scenario): Promise<Reply> {
       scripted = undefined;
     } else if (step.noWait) await wait(50);
   }
-  const ok = await settle(channel, from, 300_000);
+  let ok: boolean;
+  if (s.quiet || s.mayStayQuiet) {
+    // Nothing may come at all: give her time to make up her mind, longer when she might jump in.
+    const until = performance.now() + (s.chime ? 24_000 : 9_000);
+    while (performance.now() < until && channel.sent.length === from) await wait(100);
+    while (thinking) await wait(100);
+    ok = await settle(channel, from, channel.sent.length > from ? 300_000 : 6_000);
+  } else ok = await settle(channel, from, 300_000);
   const sent = channel.sent.slice(from);
   const text = sent.map(x => x.text);
   return { text, seconds: sent.length ? (sent[0]!.at - started) / 1000 : 0, problems: check(s, text, !ok), calls };
@@ -303,6 +321,9 @@ for (let t = 0; t < tries; t++) {
 // A favorite that changes between tries is a problem no single reply shows.
 for (const [i, s] of chosen.entries()) {
   if (!s.sameEveryTime) continue;
+  const big = (t: string) => new Set(key(t).split(" ").filter(w => w.length >= 5));
+  const shared = results[i]!.replies.map(r => big(r.text.join(" "))).reduce((a, b) => new Set([...a].filter(w => b.has(w))));
+  if (shared.size) continue; // every reply names the same thing
   const pick = (t: string) => key(t.split(/\bbecause\b|[.\/!?]/i)[0]!).replace(/^(?:the|my favorite is|its) /, "").split(" ").slice(0, 2).join(" ");
   const first = pick(results[i]!.replies[0]!.text[0] || "");
   for (const r of results[i]!.replies) if (pick(r.text[0] || "") !== first) r.problems.push("changed her favorite");

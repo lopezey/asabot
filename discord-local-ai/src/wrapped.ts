@@ -7,6 +7,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tokenize, type CorpusEntry } from "./corpus.ts";
 import type { ReactedMessage } from "./reactlog.ts";
+import { hasSlur } from "./slurs.ts";
 
 /** A message shown in the recap: text may be empty when it was a picture. */
 export type RecapMessage = Pick<CorpusEntry, "id" | "channelId" | "authorId" | "ts" | "text"> & { media?: boolean };
@@ -84,7 +85,8 @@ export function computeWrapped(
       total += n;
       if (emoji === "😭") cried(n);
     }
-    if (total > 0 && (!opts.isPublic || opts.isPublic(e.channelId)) && (!mostReacted || total > mostReacted.total)) {
+    // She posts this one again herself.
+    if (total > 0 && !hasSlur(e.text) && (!opts.isPublic || opts.isPublic(e.channelId)) && (!mostReacted || total > mostReacted.total)) {
       mostReacted = { entry: e, total };
     }
     return total;
@@ -98,7 +100,7 @@ export function computeWrapped(
     const hour = new Date(e.ts).getHours();
     if (hour >= NIGHT_START && hour < NIGHT_END) p.night++;
     for (const w of tokenize(e.text)) {
-      if (FILLER.has(w) || /^\d+$/.test(w)) continue;
+      if (FILLER.has(w) || /^\d+$/.test(w) || hasSlur(w)) continue;
       p.words.set(w, (p.words.get(w) || 0) + 1);
       p.totalWords++;
       allWords.set(w, (allWords.get(w) || 0) + 1);

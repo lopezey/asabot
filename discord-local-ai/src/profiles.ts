@@ -10,6 +10,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { hasSlur } from "./slurs.ts";
 
 export type NoteKind = "interest" | "role" | "joke" | "style" | "ongoing" | "preference" | "people";
 const KINDS: NoteKind[] = ["interest", "role", "joke", "style", "ongoing", "preference", "people"];
@@ -42,7 +43,7 @@ const PLACE =
 
 /** Whether a note touches a topic Asa must never keep about anyone. */
 export function sensitiveNote(text: string): boolean {
-  return SENSITIVE.test(text) || PLACE.test(text);
+  return SENSITIVE.test(text) || PLACE.test(text) || hasSlur(text);
 }
 
 /** Cleans what the model proposed: known kinds, short, nothing sensitive, no duplicates, at most 10. */

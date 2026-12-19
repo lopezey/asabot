@@ -200,6 +200,20 @@ const SHORTHAND:[RegExp,string][]=[
 // "nah thats real" reads like a no to her model, which then switched sides to argue.
 const AGREES=/^(?:(?:nah|no|yo|yeah|bro|ngl|lowkey|fr|damn|ok|asa)[,\s]+)*(?:(?:that'?s|that|ts|ur|you'?re|u|youre)\s+(?:is\s+|so\s+|actually\s+|lowkey\s+)*(?:real|facts?|true|valid|right|fair)|real|facts|true|exactly|agreed|fr+|so\s+true|fair\s+enough|good\s+point)\b[\s.!]*(?:(?:asa|bro|tho|though|fr|ngl|lol|lmao)[\s.!]*)*$/i;
 export function agreesWithHer(text:string):boolean{return AGREES.test(text.trim())}
+/** She recited her own instructions instead of answering: eight words in a row from them. */
+export function recitesInstructions(reply:string, instructions:string):boolean{
+  if(/\bfor this reply:|\bin one short (?:dry )?line\b|\bstock phrase\b|\bthe chat in order\b/i.test(reply))return true;
+  const run=(text:string,size:number,from:string)=>{
+    const w=sameKey(text).split(" ");
+    for(let i=0;i+size<=w.length;i++)if((" "+sameKey(from)+" ").includes(" "+w.slice(i,i+size).join(" ")+" "))return true;
+    return false;
+  };
+  // The random angles are short, so a short piece of one gives it away ("guess what actually happened").
+  if([...STATEMENT_ANGLES,...QUESTION_ANGLES,...PICK_ANGLES,...GREETING_ANGLES,...AGREED_ANGLES].some(a=>run(reply,4,a)))return true;
+  const words=sameKey(reply).split(" "), source=" "+sameKey(instructions)+" ";
+  for(let i=0;i+8<=words.length;i++)if(source.includes(" "+words.slice(i,i+8).join(" ")+" "))return true;
+  return false;
+}
 /** The one thing her model always says back to "whats good", and echoing their own message. */
 export function cannedOrEcho(reply:string, said:string):boolean{
   const key=sameKey(reply.replace(/\basa\b/gi,"")), theirs=sameKey(said.replace(/\basa\b/gi,""));
@@ -209,6 +223,89 @@ export function cannedOrEcho(reply:string, said:string):boolean{
 export function asksAboutChat(text:string):boolean{
   return /\bwho\s+(?:said|asked|told|mentioned|wanted|posted|was\s+(?:it|that))\b|\b(?:what|when|where|which|why)\s+(?:\p{L}+\s+)?did\s+(?:i|he|she|they|we|u|you|\p{L}+)\s+(?:just\s+)?(?:say|ask|mean|tell)\b|\b(?:what|when|which|who|where)\b.*\bagain\W*$|\bremind\s+me\s+(?:what|who|when|which)\b/iu.test(text);
 }
+// ---- Who is a message for? One plain yes or no at a time: asked to sort messages into "to her",
+// "about her" and "others" in one go, her model mixed them up. ----
+
+export interface AudienceLine{speaker:string;text:string;own:boolean}
+const showLines=(lines:AudienceLine[],botName:string)=>lines.slice(-5).map(l=>`${l.own?botName:l.speaker}: ${l.text.replace(/\s+/g," ").slice(0,160)}`).join("\n");
+/** After one of her messages: is this a comeback to it, or have people moved on? */
+export function reactsToHerPrompt(before:AudienceLine[], last:AudienceLine, botName:string):{system:string;user:string}{
+  const i=before.map(l=>l.own).lastIndexOf(true), hers=i>=0?before[i]!.text.replace(/\s+/g," ").slice(0,200):"";
+  return {
+    system:`In a Discord group chat, ${botName} just said something and then another message came in. Does that new message respond to what ${botName} said? `+
+      `YES if it agrees, disagrees, laughs, insults, answers, gives another opinion on the same subject, or continues that subject. `+
+      "NO if it's about something else: another subject, plans, the game they're playing, or a message to another person. Answer YES or NO.",
+    user:`The chat:\n${showLines(before,botName)}\n\n${botName} said: "${hers}"\nNew message from ${last.speaker}: "${last.text.slice(0,200)}"`
+  };
+}
+/** Her name is in it: are they talking to her, or about her? */
+export function talksToHerPrompt(before:AudienceLine[], last:AudienceLine, botName:string):{system:string;user:string}{
+  return {
+    system:`A message in a Discord group chat has ${botName}'s name in it. ${botName} is one of the people there. Is the message said TO ${botName}, or is it said to someone else ABOUT ${botName}? `+
+      `TO: asking, telling or thanking ${botName} directly, so ${botName} would answer. `+
+      `ABOUT: ${botName} is he, she or it in the sentence, like "${botName} said", "ask ${botName}", "is ${botName} on", "i miss ${botName}". Answer TO or ABOUT.`,
+    user:`The chat:\n${showLines(before,botName)}\n\nMessage from ${last.speaker}: "${last.text.slice(0,200)}"`
+  };
+}
+
+const TO_GROUP=/\b(?:any(?:one|1|body)|every(?:one|body)|who\s+(?:else|here|wants?|up|tryna)|who'?s\s+(?:on|up|down)|y'?all|(?:you|u)\s+guys|we|thoughts|best|worst|favou?rite)\b/i;
+const ARRANGING=/\b(?:pick(?:ing)?\s+(?:me|u|you)\s+up|omw|on\s+my\s+way|outside|brb|bbl|call\s+(?:me|u|you)|text\s+(?:me|u|you)|(?:check|in)\s+(?:my\s+|ur\s+)?dms?|dm\s+me|send\s+(?:me|it|that)|hop\s+on|get\s+on|be\s+(?:there|ready|on)|\d+\s*(?:min|mins|minutes|sec|secs)|wifi|password|address|homework|on\s+(?:the|my)\s+way|bet\b.*\bthen|see\s+(?:u|you))\b/i;
+/**
+ * Whether a chat nobody asked her into is open to her at all. The last message has to say something,
+ * not be aimed at one person, and neither it nor the one before may be plans or someone hurting.
+ */
+export function openToAll(lines:AudienceLine[]):boolean{
+  const last=lines.at(-1), before=lines.at(-2);
+  if(!last)return false;
+  const group=TO_GROUP.test(last.text);
+  if(last.text.trim().split(/\s+/).length<(group?3:4))return false;
+  if([last,before].some(l=>l&&(ARRANGING.test(l.text)||seriousMessage(l.text)||/\b(?:hospital|broke\s+up|r?ip\b|im\s+sorry|u\s+ok)\b/i.test(l.text))))return false;
+  const names=lines.filter(l=>l.speaker!==last.speaker).map(l=>l.speaker);
+  return group||!(/\b(?:u|you|ur|your|youre)\b/i.test(last.text)||!!friendMentioned(last.text,names));
+}
+/** Before she jumps into a conversation on her own: would a friend say something here? */
+export function worthJoiningPrompt(lines:AudienceLine[], botName:string):{system:string;user:string}{
+  return {
+    system:"Friends are chatting in a Discord group. Another friend has been reading along and wasn't asked anything. Would it feel natural for them to add something right now? "+
+      "YES if the last messages are open to everyone: a question to the group, an opinion or hot take, a win or loss, a story, a joke, a game or show people are discussing. "+
+      "NO if people are arranging something with each other (rides, meeting up, who calls whom), talking to one particular person, saying something personal or sad, or only saying small things like ok, brb or lol. Answer YES or NO.",
+    user:"The chat:\n"+lines.slice(-8).map(l=>`${l.own?botName:l.speaker}: ${l.text.replace(/\s+/g," ").slice(0,160)}`).join("\n")
+  };
+}
+
+/**
+ * Said to her, unless the words say otherwise. Leaving someone hanging is worse than answering a
+ * line about her, so only these go to the model to work out: her name in the middle of a sentence,
+ * "asa said...", "ask asa". Anything sad is hers to answer.
+ */
+export function plainlyToHer(text:string, botName:string):boolean{
+  const t=text.replace(/['’]/g,"").trim(), n=botName.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+  if(seriousMessage(text))return true;
+  const first=t.match(new RegExp("^\\W*(?:(?:hey|yo+|ok|okay|bro|so|nah|lol|wait|damn|but|and|fr)\\W+)?"+n+"\\b\\W*(\\p{L}*)","iu"));
+  if(first)return !/^(?:said|says|gave|gives|learned|taught|told|tells|thinks|thought|knows|knew|needs|wants|wanted|hates|loves|likes|made|makes|got|gets|went|came|roasted|cooked|always|never|really|still|just|would|doesnt|didnt|isnt|wasnt|has|had|was|keeps|kept|and|s)$/i.test(first[1]!);
+  const last=t.match(new RegExp("(?:(\\p{L}+)\\W+)?"+n+"\\W*$","iu"));
+  if(last)return !/^(?:miss|ask|asked|blame|tell|told|love|hate|like|with|about|than|for|from|by|to|at|of|is|was|and|or|that|the|use|got|get|made|make|ping|tag|call|need|want|let|put|our|my|this|when|if|because|cuz|named|called)$/i.test(last[1]||"");
+  return false;
+}
+const LAUGH=/^(?:l+m+f*a+o+|l+o+l+|lmfao+|(?:ha|he|ja){2,}h?|i'?m (?:dead|crying|weak|done|screaming)|dead|crying|rofl|kek+|hel+p)$/i;
+const THANKS=/^(?:thanks?(?: (?:you|u))?|ty+|thx|tysm|bet|ok(?:ay)?|k|aight|ight|cool|nice|got (?:it|u|you)|say less|perfect|good (?:looks?|shit)|gn|gm|night)$/i;
+const AGREE=/^(?:same|real+|facts?|true|fr+|exactly|agreed|w|based|ong|on god|thats? (?:real|true|facts))$/i;
+/** A message that's only a reaction ("LMAOO 😭", "thanks asa", "💀"): an emoji back is a whole answer. */
+export function pureReaction(text:string, botName:string):"laugh"|"thanks"|"agree"|null{
+  const bare=text.replace(new RegExp("@?\\b"+botName.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+"\\b","gi")," ");
+  const words=bare.replace(/[^\p{L}\p{N}' ]+/gu," ").replace(/\s+/g," ").trim().replace(/^(?:bro|nah|yo|damn|ok)\s+(?=\S)|\s+(?:bro|dude|man|fr|tho|lol|lmao)$/gi,"");
+  if(!words)return /[😭😂🤣💀😹☠]/u.test(text)?"laugh":/[❤🫶🙏🫡👍🤝]/u.test(text)?"thanks":/[💯🔥]/u.test(text)?"agree":null;
+  return LAUGH.test(words)?"laugh":THANKS.test(words)?"thanks":AGREE.test(words)?"agree":null;
+}
+const EMOJI_BACK={laugh:["😭","💀","😂"],thanks:["🫡","👍","🤝"],agree:["💯","🤝","🔥"]};
+export function emojiBack(kind:"laugh"|"thanks"|"agree", random=Math.random()):string{return at(EMOJI_BACK[kind],random)}
+/** Told to be quiet and meant it. "shut up 😭" is laughing, not a request. */
+export function toldToHush(text:string):boolean{
+  return /\b(?:shut\s+(?:the\s+(?:fuck|hell)\s+)?up|stfu|be\s+quiet|stop\s+(?:talking|replying|responding|texting|butting\s+in)|nobody\s+asked\s+(?:you|u)|leave\s+us\s+alone|go\s+away)\b/i.test(text)&&!/[😭😂🤣💀]|\blo+l\b|\blmf?ao+\b|\bhaha/iu.test(text);
+}
+const HUSHED=["aight","my bad","ok damn","fine","ok ok","say no more"];
+export function hushedLine(recent:string[], random=Math.random()):string{return at(unused(HUSHED,recent,l=>l),random)}
+
 /** Someone they ask about ("what time did ramon say...") who hasn't said anything in these lines. */
 export function silentPerson(question:string, speakers:string[]):string|null{
   const plain=(t:string)=>t.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
@@ -226,7 +323,7 @@ export function emptyComeback(reply:string):boolean{
  * One line about the newest message, placed last in the prompt: who she's talking to, and what a
  * reply points at. A reply to her own message is a reaction to what she said, not a question.
  */
-export function turnNote(m:{speaker:string;said:string;replyingTo?:{speaker:string;said:string};taggedIn?:boolean; afterHers?:boolean; chat?:{speaker:string;text:string;own:boolean}[]}, botName:string):string{
+export function turnNote(m:{speaker:string;said:string;replyingTo?:{speaker:string;said:string};taggedIn?:boolean; overheard?:boolean; afterHers?:boolean; chat?:{speaker:string;text:string;own:boolean}[]}, botName:string):string{
   const words=SHORTHAND.filter(([re])=>re.test(m.said)).map(([,meaning])=>meaning);
   let out="";
   if(m.replyingTo&&m.taggedIn){
@@ -237,6 +334,7 @@ export function turnNote(m:{speaker:string;said:string;replyingTo?:{speaker:stri
   if(m.replyingTo?.speaker===botName||m.afterHers){
     if(agreesWithHer(m.said))out+=`\n${m.speaker} is agreeing with you. Stay on the side you already took.`;
   }
+  if(m.overheard)out+=`\n${m.speaker} said that last message to the others, but it's about you. Answer it anyway, speaking as yourself, in one short line.`;
   if(asksAboutChat(m.said)){
     // "asa who said they cant play" reads like an accusation to her model, so spell the chat out.
     const missing=silentPerson(m.said,(m.chat||[]).filter(l=>!l.own).map(l=>l.speaker));
@@ -423,7 +521,7 @@ export function stripLeadingAddress(reply:string, names:string[]):string{
   const t=reply.trim();
   for(const n of names.filter(Boolean).sort((a,b)=>b.length-a.length)){
     const esc=n.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
-    const next=t.replace(new RegExp("^(?:@"+esc+"\\s*[,:]?|"+esc+"\\s*:)\\s+","i"),"");
+    const next=t.replace(new RegExp("^(?:@"+esc+"\\s*[,:]?|"+esc+"\\s*:|"+esc+"\\s*,(?=\\s+(?:you|u|no|i|ur|why|what)\\b))\\s+","i"),"");
     if(next!==t&&next.trim())return next;
   }
   return t;
@@ -496,6 +594,11 @@ export function shouldChimeIn(o:{text:string;replyToSomeoneElse:boolean;msSinceB
   if(o.text.trim().split(/\s+/).length<3)return false;
   const toGroup=/\?\s*$|\b(?:anyone|any1|anybody|who(?:'s|s)?|y'?all|you guys|u guys|thoughts|should i)\b/i.test(o.text);
   return o.random<Math.min(1,o.rate*(toGroup?3:1));
+}
+
+/** A question to the whole group gets an answer, not a comment on the question. */
+export function groupQuestion(text:string):boolean{
+  return /\?\s*$|^(?:\W*(?:yo|ok|so|bro)\W+)?(?:what|which|who|where|when|how|should|best|worst|favou?rite)\b/i.test(text.trim())&&!/\b(?:u|you|ur)\b(?!\s+(?:guys|all))/i.test(text);
 }
 
 /** The model's way of saying it has nothing worth adding to a chat it wasn't asked into. */

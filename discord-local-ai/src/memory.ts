@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ollama, model, numCtx } from "./local.ts";
 import { sensitiveNote } from "./profiles.ts";
+import { hasSlur, withoutSlurs } from "./slurs.ts";
 
 export interface Fact {
   id: number;
@@ -103,6 +104,10 @@ export class MemoryStore {
         const withEmoji = style.textSamples.filter(x => /\p{Extended_Pictographic}/u.test(x)).length;
         style.emojiCount = Math.round((withEmoji / style.textSamples.length) * style.textCount);
       }
+      // She copies what she's shown, so slurs never go in (older files may have some).
+      style.textSamples = style.textSamples.flatMap(t => withoutSlurs(t) ?? []);
+      style.voiceSamples = style.voiceSamples.flatMap(t => withoutSlurs(t) ?? []);
+      style.vocab = Object.fromEntries(Object.entries(style.vocab).filter(([w]) => !hasSlur(w)));
       if (!parsed.serverSamplesOnly) style.textSamples = []; // relearned from the server's channels
       return {
         serverSamplesOnly: true,
@@ -133,7 +138,7 @@ export class MemoryStore {
 
   addFact(speaker: string, rawText: string, from: { userId?: string; dm?: boolean } = {}): Fact | null {
     const clean = sanitizeLine(rawText).slice(0, 220);
-    if (clean.length < 4) return null;
+    if (clean.length < 4 || hasSlur(clean)) return null;
     const norm = clean.toLowerCase().replace(/[^a-z0-9 ]/g, "").trim();
     if (!norm) return null;
     const duplicate = this.data.facts.filter(f => canSee(f, { userId: from.userId, speaker, dm: true })).find(f => {
@@ -243,7 +248,7 @@ export class MemoryStore {
 
   observeUtterance(text: string, medium: "text" | "voice", botName = "Asa", persist = true): boolean {
     if (!this.data.styleEnabled) return false;
-    const cleaned = sanitizeStyleSample(text, botName);
+    const cleaned = withoutSlurs(sanitizeStyleSample(text, botName));
     if (!cleaned) return false;
     const words = cleaned.split(/\s+/).filter(Boolean);
     if (words.length < 2 || words.length > 32) return false;

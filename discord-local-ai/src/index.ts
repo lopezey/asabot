@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { downsample, upsample, rms } from "./audio.ts";
 import { health, transcribe, synthesize, generate, chatReply, warmModel, describeImage, chatTimeoutMs, promptBudget, model as activeModel, setActiveModel, listInstalledModels, type Message } from "./local.ts";
 import { shouldReply, cleanSpeech, cleanChatReply, stripBotMention, silenceMs, settleMs,
-  addressedToBot, followsUpBot, otherTags, pickOpenQuestion, stripLeadingAddress, asksToNameSomeone, turnNote, weirdMood, weirdMessage, bodyQuestion, weirdComeback, casualAngle, soundsRepeated, seriousMessage, asksHerTaste, asksAboutChat, emptyComeback, peopleFacts, inventedReason, isOnlyName, guessesGender, friendMentioned, asksAboutFriend, friendFacts, noClue, knowsNothingOfYou, cannedOrEcho, dropAskerName, fixThey, strayScript, THEY_PROMPT, nameOnly, moreComing, type PersonFacts, joinReactionChance, parseReactionChoice, botMayReply, splitIntoBursts, typingDelayMs, shouldChimeIn, isSkip,
+  addressedToBot, followsUpBot, otherTags, pickOpenQuestion, stripLeadingAddress, asksToNameSomeone, turnNote, weirdMood, weirdMessage, bodyQuestion, weirdComeback, casualAngle, soundsRepeated, seriousMessage, asksHerTaste, asksAboutChat, emptyComeback, peopleFacts, inventedReason, isOnlyName, guessesGender, friendMentioned, asksAboutFriend, friendFacts, noClue, knowsNothingOfYou, cannedOrEcho, reactsToHerPrompt, talksToHerPrompt, worthJoiningPrompt, openToAll, groupQuestion, plainlyToHer, pureReaction, emojiBack, toldToHush, hushedLine, mentioned, recitesInstructions, dropAskerName, fixThey, strayScript, THEY_PROMPT, nameOnly, moreComing, type PersonFacts, joinReactionChance, parseReactionChoice, botMayReply, splitIntoBursts, typingDelayMs, shouldChimeIn, isSkip,
   spokenText, systemPrompt, textSystemPrompt, silverContext, helpText, type Mode, type Utterance } from "./policy.ts";
 import { audioReady, watchConnection } from "./connection.ts";
 import { AmphionCall } from "./amphion/call.ts";
@@ -25,6 +25,7 @@ import { needsWebSearch, webSearch, formatSearchContext, fetchImageAsBase64,
   isImageAttachment, isAudioAttachment, wantsVoiceNoteReply, pcm24kToWav,
   decodeAudioUrlTo16kPcm } from "./media.ts";
 import { computeWrapped, formatWrapped, monthPeriod, yearPeriod, dueRecaps, loadWrappedState, saveWrappedState, type Period, type Award } from "./wrapped.ts";
+import { hasSlur, insteadOfSlur } from "./slurs.ts";
 import { persona, opinionsPrompt, favoriteAsked, readsFromFile } from "./persona.ts";
 import { profiles, profileBuildPrompt, parseProfileAnswer, sanitizeNotes, groundedNotes, tellingMessages, wordsTheyReturnTo, TOPIC_PROMPT, parseTopics, signatureSayings, profilesPromptSection, pickCallback, dueForRefresh } from "./profiles.ts";
 import { reactionLog, scanChannelReactions, type ReactableMessage } from "./reactlog.ts";
@@ -292,7 +293,7 @@ class Call {
       const messages:Message[]=[{role:"system",content:sys+silverContext(combinedSaid)},...this.memory];
       for await(const chunk of generate(messages,signal)){
         if(signal.aborted||!this.ready)break;
-        const text=cleanSpeech(chunk);if(!text)continue;
+        const text=cleanSpeech(chunk);if(!text||hasSlur(text))continue;
         // Synthesize only one phrase ahead while the previous one is playing.
         const pcm=await synthesize(spokenText(text,name),this.voice,signal);
         await playback;
@@ -582,7 +583,7 @@ let chatChain=Promise.resolve(), chatPending=0;
 const botSpoke=new Map<string,number>(), humanTimes=new Map<string,number[]>(), chimePending=new Set<string>();
 const CHIME_NOTE="\nNobody asked you anything this time: you're jumping into the chat on your own, like a friend who's been reading along. "+
   "Add one short, natural message to the newest message (a reaction, a take, a joke, or a quick answer if they asked the group). "+
-  "Don't greet anyone or announce yourself. If you have nothing worth adding, reply with exactly SKIP.";
+  "Don't greet anyone or announce yourself, and don't act like you're part of their plans. If you have nothing worth adding, reply with exactly SKIP.";
 function noteHumanMessage(channelId:string){
   const now=Date.now();
   const times=(humanTimes.get(channelId)||[]).filter(t=>now-t<300_000);
@@ -606,19 +607,57 @@ function scheduleChimeIn(msg:DiscordMessage){
     try{
       const newer=await msg.channel.messages.fetch({limit:5,after:msg.id}).catch(()=>null);
       if(newer&&newer.size>=3)return;
+      // Whatever was said last is what she'd be answering.
+      msg=[...newer?.values()||[]].filter(m=>!m.author.bot&&!m.system&&m.content).sort((a,b)=>b.createdTimestamp-a.createdTimestamp)[0]??msg;
       if(Date.now()-(botSpoke.get(msg.channelId)||0)<60_000)return;
+      const last={speaker:(msg.member?.displayName||msg.author.username).slice(0,48),text:stripBotMention(readableMentions(msg),client.user!.id),own:false};
+      const lines=[...await channelConversation(msg),last];
+      if(!openToAll(lines))return;
+      const q=worthJoiningPrompt(lines,name);
+      const worth=await chatReply([{role:"system",content:q.system},{role:"user",content:q.user}],AbortSignal.timeout(30_000),false,0,5).catch(()=>"no");
+      if(!/yes/i.test(worth)||hushed(msg.channelId))return;
       botSpoke.set(msg.channelId,Date.now()); // the cooldown counts even if she decides to skip
       await handleChatMessage(msg,true);
     }finally{chimePending.delete(msg.channelId)}
   },6000+Math.random()*14000);
 }
 
+/** Channels where someone told her to be quiet: until then she only answers when spoken to. */
+const hushedUntil=new Map<string,number>();
+const hushed=(channelId:string)=>Date.now()<(hushedUntil.get(channelId)||0);
+const HUSH_MS=30*60_000;
+/** Answers in a row nobody asked for by name or tag, and when she last dropped in on talk about her. */
+const softStreak=new Map<string,number>(), overheardAt=new Map<string,number>();
+/**
+ * Who an untagged message is for. "her": said to her, or a comeback to what she just said.
+ * "about": the others are talking about her. Otherwise it isn't hers.
+ */
+async function audienceOf(msg:DiscordMessage,named:boolean):Promise<"her"|"about"|"others">{
+  const text=stripBotMention(readableMentions(msg),client.user!.id);
+  if(named&&plainlyToHer(text,name))return "her";
+  // Most messages come long after she last said something: no need to read the channel for those.
+  if(!named&&Date.now()-(botSpoke.get(msg.channelId)||0)>130_000)return "others";
+  const before=await channelConversation(msg);
+  if(!named){
+    // Only while it can still be about her line: within 2 minutes and 2 messages of it.
+    const back=before.slice(-3).map(l=>l.own).lastIndexOf(true);
+    const hers=before.slice(-3)[back];
+    if(!hers||msg.createdTimestamp-hers.ts>120_000||otherTags(msg.content||"",client.user!.id).length)return "others";
+    if(msg.reference)return "others"; // a Discord reply to someone else
+  }
+  const last={speaker:(msg.member?.displayName||msg.author.username).slice(0,48),text,own:false};
+  const q=named?talksToHerPrompt(before,last,name):reactsToHerPrompt(before,last,name);
+  const answer=(await chatReply([{role:"system",content:q.system},{role:"user",content:q.user}],AbortSignal.timeout(25_000),false,0,5).catch(()=>"")).toLowerCase();
+  if(named)return /about/.test(answer)?"about":"her";
+  if(!answer)return await followsUpHerLastMessage(msg,client.user!.id)?"her":"others"; // too busy to think about it
+  return /yes/.test(answer)?"her":"others";
+}
 /**
  * Quick messages from one person are answered together, like a friend who waits for you to finish.
  * A group stays open until her answer starts going out: a message that comes in while she's still
  * writing makes her start over with everything.
  */
-interface MessageGroup{msgs:DiscordMessage[];first:number;timer?:NodeJS.Timeout;running:boolean;sent:boolean;learned:boolean;stop:AbortController}
+interface MessageGroup{overheard?:boolean;msgs:DiscordMessage[];first:number;timer?:NodeJS.Timeout;running:boolean;sent:boolean;learned:boolean;stop:AbortController}
 const messageGroups=new Map<string,MessageGroup>();
 const groupKey=(msg:DiscordMessage)=>msg.channelId+":"+msg.author.id;
 /** Adds to this person's open group, if there is one. */
@@ -630,9 +669,9 @@ function joinGroup(msg:DiscordMessage):boolean{
   else waitForMore(g,msg);
   return true;
 }
-function collect(msg:DiscordMessage){
+function collect(msg:DiscordMessage,overheard=false){
   if(joinGroup(msg))return;
-  const g:MessageGroup={msgs:[msg],first:Date.now(),running:false,sent:false,learned:false,stop:new AbortController()};
+  const g:MessageGroup={overheard,msgs:[msg],first:Date.now(),running:false,sent:false,learned:false,stop:new AbortController()};
   messageGroups.set(groupKey(msg),g);
   waitForMore(g,msg);
 }
@@ -656,6 +695,12 @@ async function answerGroup(g:MessageGroup){
     }
   }finally{if(messageGroups.get(key)===g)messageGroups.delete(key)}
 }
+/** Chat that isn't aimed at her teaches her how people here talk. */
+function learnFrom(msg:DiscordMessage){
+  if(!messageContentEnabled||isTestRun||!store.styleEnabled||!msg.content||corpus.isOptedOut(msg.author.id))return;
+  store.observeUtterance(msg.content,"text",name);
+  corpus.add({id:msg.id,channelId:msg.channelId,authorId:msg.author.id,ts:msg.createdTimestamp,text:msg.content},name);
+}
 async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,batch?:MessageGroup){
   if(msg.webhookId||msg.system||!client.user||msg.author.id===client.user.id)return;
   if(!("send" in msg.channel))return;
@@ -678,8 +723,43 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
     // Like a person in the channel: answer a tag, a reply to one of her messages, or her name.
     const tagged=msg.mentions.has(botId,{ignoreEveryone:true,ignoreRoles:true});
     const repliedToBot=msg.mentions.repliedUser?.id===botId;
-    const addressed=chimeIn||!!batch||addressedToBot({tagged,repliedToBot,text:msg.content||""},name)||
-      await followsUpHerLastMessage(msg,botId);
+    const named=!tagged&&!repliedToBot&&mentioned(msg.content||"",name);
+    let addressed=chimeIn||!!batch||tagged||repliedToBot;
+    if(!addressed){
+      // "asa" / "is the ps5 pro worth it": the second one belongs to the first.
+      if(!waited&&!named&&joinGroup(msg))return learnFrom(msg);
+      const audience=named||!hushed(msg.channelId)?await audienceOf(msg,named):"others";
+      addressed=audience==="her";
+      const quiet=hushed(msg.channelId);
+      if(audience==="about"&&!quiet&&!waited&&Date.now()-(overheardAt.get(msg.channelId)||0)>180_000&&Math.random()<Number(process.env.OVERHEARD_RATE??"0.5")){
+        overheardAt.set(msg.channelId,Date.now());
+        learnFrom(msg);
+        return collect(msg,true);
+      }
+      if(addressed&&!named&&!waited){
+        // Nobody called her, so she doesn't have to have the last word every time.
+        const streak=softStreak.get(msg.channelId)||0;
+        const kind=pureReaction(msg.content||"",name), roll=Math.random();
+        if(kind){
+          learnFrom(msg);
+          if(roll<0.6)return void msg.react(emojiBack(kind)).catch(()=>{});
+          if(roll<0.85)return;
+        }else if(streak>=3&&roll<0.6&&!seriousMessage(msg.content||""))return learnFrom(msg);
+        softStreak.set(msg.channelId,streak+1);
+      }
+    }
+    if(addressed&&!chimeIn&&!batch&&(tagged||repliedToBot||named)){
+      softStreak.delete(msg.channelId);
+      if(toldToHush(msg.content||"")){
+        hushedUntil.set(msg.channelId,Date.now()+HUSH_MS);
+        const line=hushedLine(recentOwn);
+        rememberOwn(line);
+        return void await channel.send({content:line,allowedMentions:{parse:[]}});
+      }
+      // "LMAOO" back at her, "thanks asa": often an emoji says it.
+      const kind=tagged?null:pureReaction(msg.content||"",name);
+      if(kind&&Math.random()<0.6)return void msg.react(emojiBack(kind)).catch(()=>{});
+    }
     // "can you call asa the n word @Grok": they're asking someone else about her. Let them answer
     // (she answers that, if it's a bot talking about her); she only steps in if they don't.
     const others=otherTags(msg.content||"",botId);
@@ -692,12 +772,8 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       return;
     }
     if(!addressed){
-      if(messageContentEnabled&&!isTestRun&&store.styleEnabled&&msg.content&&!corpus.isOptedOut(msg.author.id)){
-        store.observeUtterance(msg.content,"text",name);
-        corpus.add({id:msg.id,channelId:msg.channelId,authorId:msg.author.id,ts:msg.createdTimestamp,text:msg.content},name);
-      }
-      // "asa" / "is the ps5 pro worth it": the second one belongs to the first.
-      if(!joinGroup(msg))scheduleChimeIn(msg);
+      learnFrom(msg);
+      if(!hushed(msg.channelId))scheduleChimeIn(msg);
       return;
     }
   }else if(msg.channel.type===ChannelType.DM){
@@ -908,8 +984,8 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
           weirdMood(said+" "+(bareReplying?.said||""),recentOwn))+
         (isTestRun?"":store.memoryPromptSection(name,{userId:msg.author.id,speaker,dm:!msg.inGuild(),said:said+" "+(replyingTo?.said||""),people:chatNames}))+known+(naming?peopleFacts(people):"")+(about?friendFacts(about,speaker):"")+examples.section+
         formatSearchContext(searchResults)+serverInfo+catchupContext+style+(group?preferences.prompt():"")+silverContext(said,replyingTo?.said)+
-        (history.length?CONVERSATION_NOTE:"")+opinionsPrompt(opinions)+
-        (chimeIn?"":turnNote({speaker,said,replyingTo,taggedIn:!!bareReplying,afterHers,chat:conversation},name));
+        (history.length?CONVERSATION_NOTE:"")+opinionsPrompt(opinions)+(chimeIn?CHIME_NOTE:"")+
+        (chimeIn?(groupQuestion(said)?`\n${speaker} asked the group: "${said.slice(0,200)}". Answer it with one real, specific pick or opinion of yours.`:""):turnNote({speaker,said,replyingTo,taggedIn:!!bareReplying,afterHers,overheard:batch?.overheard,chat:conversation},name));
       // Everyday banter gets a random way of responding; real questions and lookups are left alone.
       const banter=!chimeIn&&!allowVisual&&!visionImg&&!serverInfo&&!searchResults.length&&!catchupContext&&!bareReplying&&
         !weirdMessage(said)&&!asksToNameSomeone(said)&&!asksAboutChat(said)&&!about&&casualTurn(said,"ok");
@@ -917,7 +993,7 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       // Words she keeps reusing across recent replies ("chopped" every time): tell her to give them a rest.
       const ownEarlier=history.filter(m=>m.role==="assistant").map(m=>m.content);
       const overused=overusedWords(ownEarlier.slice(-5));
-      const baseSys=sys+(chimeIn?CHIME_NOTE:"")+(overused.length?`\nWords you've been overusing in your last replies (don't use them this time unless they bring them up): ${overused.join(", ")}.`:"");
+      const baseSys=sys+(overused.length?`\nWords you've been overusing in your last replies (don't use them this time unless they bring them up): ${overused.join(", ")}.`:"");
       const toHer=afterHers||replyingTo?.speaker===name;
       const replySys=baseSys+(banter?casualAngle(said,Math.random(),toHer):"");
       // The oldest lines go first when a long chat and a web search don't both fit.
@@ -964,7 +1040,10 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       // Weird messages get the group's own lines on purpose, so there only her earlier replies count.
       // What someone said is also the right answer when they ask about it, or a reason to pick them.
       const shownLines=asksAboutChat(said)?[]:weirdMessage(said)||naming||about?earlierLines:[...earlierLines,...examples.lines,...contextLines];
-      const repeats=(text:string)=>allLinesCopied(text,shownLines)||reusedWords(text,overused,said).length>0||emptyComeback(text)||strayScript(text,said)||cannedOrEcho(text,said)||readsFromFile(text,opinions)||((banter||weirdMessage(said)||chimeIn)&&!seriousMessage(said)&&!asksHerTaste(said)&&soundsRepeated(text,recentOwn)); // facts, sympathy and her favorites may repeat
+      // What she was told, without the parts that quote people: those she may repeat.
+      const told=textSystemPrompt(name,allowVisual,said,"")+CONVERSATION_NOTE+CHIME_NOTE;
+      const recites=(text:string)=>recitesInstructions(text,told);
+      const repeats=(text:string)=>allLinesCopied(text,shownLines)||reusedWords(text,overused,said).length>0||emptyComeback(text)||strayScript(text,said)||hasSlur(text)||recites(text)||cannedOrEcho(text,said)||readsFromFile(text,opinions)||((banter||weirdMessage(said)||chimeIn)&&!seriousMessage(said)&&!asksHerTaste(said)&&soundsRepeated(text,recentOwn)); // facts, sympathy and her favorites may repeat
       // Compare only casual drafts. Never shorten or replace a substantive answer for style.
       const compare=group && !allowVisual && !visionImg && !searchResults.length && !catchupContext &&
         banter && casualTurn(said,out) ? group : undefined;
@@ -1005,7 +1084,7 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
         }
         out=finish(out);
       }
-      if(about&&inventedReason(out,[about],said)){
+      if(about&&!nothingOn&&inventedReason(out,[about],said)){
         const again=await neutral(cleanChatReply(await chatReply(prompt(baseSys+"\nYour last try made something up about them. Say only what's listed, or that you don't know."),within(chatTimeoutMs),false,0.3).catch(()=>"")));
         out=again&&!inventedReason(again,[about],said)?again:about.name===speaker?knowsNothingOfYou(recentOwn):noClue(about.name,recentOwn);
       }
@@ -1017,6 +1096,8 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       if(weirdMessage(said))out=out.replace(/^@\S+\s+(?=\S)/,""); // never points at anyone here
       // Cleaning can leave nothing behind, but someone who talked to her always gets an answer.
       if(!out&&!chimeIn)out=draft||cleanChatReply(rawReply)||"lol";
+      // Nothing below changes the text anymore, so this is the last word on it.
+      if(hasSlur(out)||recites(out))out=chimeIn?"":insteadOfSlur();
       if(!out||(chimeIn&&isSkip(out))){
         if(!chimeIn)console.warn("Dropped an empty or copied reply to:",said.slice(0,120));
         return;
@@ -1285,7 +1366,7 @@ async function wrappedRoasts(awards:Award[],nameOf:(id:string)=>string):Promise<
   for(const line of raw.split("\n")){
     const a=awards.find(x=>line.toLowerCase().replace(/[*_]/g,"").trim().startsWith(x.title.toLowerCase()+":"));
     const text=a?cleanChatReply(line.slice(line.indexOf(":")+1)).replace(/\n/g," ").trim():"";
-    if(a&&text&&!sexualImageRequest(text))roasts[a.title]=text.slice(0,120);
+    if(a&&text&&!sexualImageRequest(text)&&!hasSlur(text))roasts[a.title]=text.slice(0,120);
   }
   return roasts;
 }
@@ -1501,7 +1582,8 @@ async function telegramReply(m:TelegramIncoming):Promise<TelegramReply>{
       sys+=formatSearchContext(await webSearch(searchReq[1].trim()))+NO_MORE_SEARCH;
       raw=await chatReply([{role:"system",content:sys},...thread,liveTurn],AbortSignal.timeout(chatTimeoutMs));
     }
-    const out=cleanChatReply((extractEmbeddedImagine(raw)?.cleanReply??raw).replace(/\[\[\s*SEARCH\s*:[^\]]*\]\]/gi,"")).trim()||"lol";
+    let out=cleanChatReply((extractEmbeddedImagine(raw)?.cleanReply??raw).replace(/\[\[\s*SEARCH\s*:[^\]]*\]\]/gi,"")).trim()||"lol";
+    if(hasSlur(out))out=insteadOfSlur();
     chatThreads.set(key,{updated:Date.now(),telegram:true,messages:[...thread,userTurn,{role:"assistant" as const,content:out}].slice(-16)});
     void maybeExtractMemoryFact(speaker,said,{userId:m.discordUserId,dm:true});
     return {text:out};

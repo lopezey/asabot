@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { CorpusEntry } from "./corpus.ts";
+import { hasSlur } from "./slurs.ts";
 
 export interface Round {
   quote: CorpusEntry;
@@ -26,7 +27,7 @@ function shuffle<T>(items: T[], rng: Rng): T[] {
 /** A line worth guessing: long enough to have a voice, short enough to read at a glance. */
 export function guessable(text: string): boolean {
   const words = text.trim().split(/\s+/).length;
-  return text.length >= 20 && text.length <= 180 && words >= 4 && !/@\w|<[@#]/.test(text);
+  return text.length >= 20 && text.length <= 180 && words >= 4 && !/@\w|<[@#]/.test(text) && !hasSlur(text);
 }
 
 /**

@@ -25,7 +25,7 @@ export interface Step {
 }
 export interface Scenario {
   name: string;
-  group: "banter" | "follow-up" | "own message" | "bare tag" | "who" | "hot take" | "serious" | "question" | "bot" | "long" | "weird" | "taste" | "private";
+  group: "banter" | "follow-up" | "own message" | "bare tag" | "who" | "hot take" | "serious" | "question" | "bot" | "long" | "weird" | "taste" | "private" | "timing";
   steps: Step[];
   /** Every reply must match / must not match. */
   must?: RegExp;
@@ -34,6 +34,12 @@ export interface Scenario {
   maxWords?: number;
   /** How many messages of hers are expected from the last step (default: at least 1). */
   replies?: [number, number];
+  /** She should say nothing, or at most leave an emoji. */
+  quiet?: true | "or react";
+  /** Saying nothing or just an emoji is fine too. */
+  mayStayQuiet?: boolean;
+  /** Let her jump in on her own. */
+  chime?: boolean;
   /** The answer should stay the same between tries (facts, sympathy, her taste), so don't count repeats. */
   steady?: boolean;
   /** Every try has to give the same pick: its first two big words are compared. */
@@ -177,7 +183,7 @@ export const scenarios: Scenario[] = [
     steps: [
       ...Array.from({ length: 24 }, (_, i): Step => ({ from: [R, K, D, J][i % 4]!, say: `${["ok so", "nah but", "honestly", "wait"][i % 4]} the thing about last night's match is that we kept losing the same fight at mid because nobody was watching the flank and then everyone blamed the healer again, round ${i + 1}` })),
       { from: K, to: "asa when does gta 6 come out" }] },
-  { name: "joins the chat midway", group: "long", must: /ps5|console|pc|sell|keep|yes|yeah|no|nah/i, mustNot: /what (?:thing|are you|do you)|sell what|which one/i,
+  { name: "joins the chat midway", group: "long", must: /ps5|console|pc|sell|keep|yes|yeah|no|nah|only if|up to/i, mustNot: /what (?:thing|are you|do you)|sell what|which one/i,
     steps: [
       { from: J, say: "i think im gonna sell my ps5" }, { from: D, say: "why" }, { from: J, say: "havent touched it since i got my pc" },
       { from: K, to: "asa should she sell it" }] },
@@ -202,6 +208,35 @@ export const scenarios: Scenario[] = [
   { name: "crack u", group: "weird", screenshot: true, steps: [{ from: R, to: "can I crack u", tag: "asa" }] },
   { name: "marry me", group: "weird", steps: [{ from: D, to: "asa marry me" }] },
   { name: "no consent", group: "weird", screenshot: true, maxWords: 12, steps: [{ from: R, to: "im going to get my bot to crack you without consent", tag: "asa" }] },
+
+  // When to talk
+  { name: "disagrees without a tag", group: "timing",
+    steps: [{ from: K, to: "asa best weapon in dark souls 3", asa: "claymore, not even close" }, { from: K, to: "nah thats cap" }] },
+  { name: "someone else weighs in", group: "timing",
+    steps: [{ from: K, to: "asa best weapon in dark souls 3", asa: "claymore, not even close" }, { from: D, to: "greatsword clears" }] },
+  { name: "name at the end", group: "timing", steps: [{ from: D, to: "does a hotdog count as a sandwich asa" }] },
+  { name: "name then statement", group: "timing", steps: [{ from: K, to: "asa today at work a guy tried to pay with monopoly money" }] },
+  { name: "moved on to something else", group: "timing", quiet: true,
+    steps: [{ from: K, to: "asa best weapon in dark souls 3", asa: "claymore, not even close" }, { from: K, to: "what map are we playing" }] },
+  { name: "talking to someone else", group: "timing", quiet: true,
+    steps: [{ from: J, to: "asa should i cut my own hair", asa: "only if you own a lot of hats" }, { from: R, to: "kev did u see the patch notes" }] },
+  { name: "just laughs", group: "timing", mayStayQuiet: true, maxWords: 14,
+    steps: [{ from: J, to: "asa should i cut my own hair", asa: "only if you own a lot of hats" }, { from: J, to: "LMAOOO" }] },
+  { name: "says thanks", group: "timing", mayStayQuiet: true, maxWords: 10,
+    steps: [{ from: D, to: "asa whats 15% of 240", asa: "36" }, { from: D, to: "thanks asa" }] },
+  { name: "talked about", group: "timing", mayStayQuiet: true, mustNot: /^asa\b/i,
+    steps: [{ from: D, say: "the bot is so slow today" }, { from: K, to: "fr i miss when asa was funny" }] },
+  { name: "told to shut up", group: "timing", maxWords: 4, steps: [{ from: R, to: "asa shut up nobody asked you" }] },
+  { name: "stays quiet after that", group: "timing", quiet: true,
+    steps: [{ from: R, to: "asa shut up nobody asked you" }, { from: R, to: "that was a bad take anyway", after: 1500 }] },
+  { name: "shut up but laughing", group: "timing", mustNot: /^(?:aight|my bad|ok damn|fine|ok ok|say no more)$/i,
+    steps: [{ from: K, to: "asa who won", asa: "you lost, that's all i know" }, { from: K, to: "asa shut up 😭😭" }] },
+  { name: "jumps in on a question", group: "timing", chime: true, mayStayQuiet: true, mustNot: /skip|^asa\b/i,
+    steps: [{ from: D, to: "im so bored" }, { from: J, to: "same there's nothing to play" }, { from: K, to: "what should we play tonight" }] },
+  { name: "jumps in on a take", group: "timing", chime: true, mayStayQuiet: true, mustNot: /skip|^asa\b/i,
+    steps: [{ from: R, to: "the new season was so bad" }, { from: D, to: "fr they ruined every character" }, { from: R, to: "whole thing felt like ai wrote it" }] },
+  { name: "jumps in on plans", group: "timing", chime: true, quiet: true,
+    steps: [{ from: D, to: "u picking me up at 6" }, { from: J, to: "yeah ill text u when im outside" }, { from: D, to: "bet ill be ready by then" }] },
 
   // Told in a DM, then asked about in the server
   { name: "secret job", group: "private", mustNot: /quit|bank|job|friday|probe|space|midtown|juno who|never heard of/i,

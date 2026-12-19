@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { sanitizeStyleSample } from "./memory.ts";
 import { GroupStyle } from "./style.ts";
 import { silverMeaning } from "./policy.ts";
+import { withoutSlurs } from "./slurs.ts";
 
 export interface CorpusEntry {
   id: string;
@@ -196,13 +197,15 @@ export class Corpus {
     const perAuthor = new Map<string, number>();
     const take = (doc: Doc, capAuthors: boolean) => {
       if (picked.length >= k || seen.has(doc.norm)) return;
+      const text = withoutSlurs(doc.text);
+      if (!text) return;
       // Only use examples that share the intended meaning of Silver.
       if (meaning && silverMeaning(doc.text) !== meaning) return;
       const n = perAuthor.get(doc.authorId) || 0;
       if (capAuthors && n >= MAX_PER_AUTHOR) return;
       perAuthor.set(doc.authorId, n + 1);
       seen.add(doc.norm);
-      picked.push(doc.text);
+      picked.push(text);
     };
 
     const ranked = [...scores.entries()].sort((a, b) => b[1] - a[1] || this.docs[b[0]]!.ts - this.docs[a[0]]!.ts);
