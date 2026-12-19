@@ -161,7 +161,9 @@ const ROLEPLAY_LINE=/^(?:grabs|sips|takes\s+a\s+sip|drinks|leans|tilts|nods|shak
 export function cleanChatReply(text:string):string{
   const stripped=text
     .replace(/^["'\s]*\{?"?(?:said|reply|message)"?\s*:\s*/i,"")
-    .replace(/\*[^*\n]{1,90}\*/g,"")
+    // "*sips coffee*" goes; "you're telling me *one piece* is mid" only loses the asterisks.
+    .replace(/\*{1,3}([^*\n]{1,90})\*{1,3}/g,(whole:string,inner:string,i:number,all:string)=>
+      !ROLEPLAY_LINE.test(inner.trim())&&/[\p{L}\p{N},'’]\s*$/u.test(all.slice(0,i))?inner:"")
     .replace(/\[[^\]\n]{1,60}\]/g,"")
     .split(/\r?\n/)
     .map(l=>l.trim())
@@ -273,15 +275,18 @@ export function peopleInChatLine(names:string[]):string{
   return unique.length?`\nPeople in this chat right now: ${shown.join(", ")}. When you name someone, pick from these exact names and never invent one.`:"";
 }
 
-/** Drops a leading "@name" or "name:" she sometimes puts in front of a reply. */
+/**
+ * Drops an "@name" or "name:" she sometimes puts in front of a reply. A plain name stays, because
+ * it's usually the answer ("dizzy, she's on her 4th energy drink") or who the sentence is about.
+ */
 export function stripLeadingAddress(reply:string, names:string[]):string{
-  let out=reply.trim();
+  const t=reply.trim();
   for(const n of names.filter(Boolean).sort((a,b)=>b.length-a.length)){
     const esc=n.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
-    const next=out.replace(new RegExp("^@?"+esc+"\\s*[,:]?\\s+","i"),"");
-    if(next!==out&&next.trim()){out=next;break}
+    const next=t.replace(new RegExp("^(?:@"+esc+"\\s*[,:]?|"+esc+"\\s*:)\\s+","i"),"");
+    if(next!==t&&next.trim())return next;
   }
-  return out;
+  return t;
 }
 
 /**

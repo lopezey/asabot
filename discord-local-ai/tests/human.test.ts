@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { splitIntoBursts, typingDelayMs, formatRecentChat, addressedToBot, shouldChimeIn, isSkip, silverMeaning, silverContext, textSystemPrompt, weirdMood } from "../src/policy.ts";
+import { cleanChatReply, splitIntoBursts, typingDelayMs, formatRecentChat, addressedToBot, shouldChimeIn, isSkip, silverMeaning, silverContext, textSystemPrompt, weirdMood } from "../src/policy.ts";
 
 test("only show image instructions on visual requests", () => {
   assert.doesNotMatch(textSystemPrompt("Asa", false), /IMAGINE/);
@@ -196,6 +196,9 @@ test("she only names real people, spelled so she can type them, and drops a lead
   assert.equal(stripLeadingAddress("@tel aviv 2026 tlaloc, just the vibes", ["tel aviv 2026"]), "tlaloc, just the vibes");
   assert.equal(stripLeadingAddress("tel aviv 2026: bro 😭", ["tel aviv 2026"]), "bro 😭");
   assert.equal(stripLeadingAddress("tel aviv 2026", ["tel aviv 2026"]), "tel aviv 2026", "a reply that's only the name stays");
+  // Found by the reply test: the name is the answer here, so it has to stay.
+  assert.equal(stripLeadingAddress("tlaloc she so chopped and broke", ["tlaloc"]), "tlaloc she so chopped and broke");
+  assert.equal(stripLeadingAddress("tlaloc, just the vibes", ["tlaloc"]), "tlaloc, just the vibes");
   assert.match(textSystemPrompt("Asa", false, "who has the fattest ass"), /never answer those with a name/);
 });
 
@@ -276,4 +279,12 @@ test("picking a real friend by their body never reaches the model", async () => 
   const all = [0, 0.2, 0.4, 0.6, 0.8, 0.999].map(r => weirdComeback([], r));
   assert.ok(new Set(all).size >= 5);
   for (const r of [0, 0.5, 0.999]) assert.notEqual(weirdComeback([all[0]], r), all[0], "not the same line twice in a row");
+});
+
+test("emphasized words stay in her reply, stage directions don't", () => {
+  assert.equal(cleanChatReply("so you're telling me *one piece* is a waste of time"), "so you're telling me one piece is a waste of time");
+  assert.equal(cleanChatReply("that was **so** bad"), "that was so bad");
+  assert.equal(cleanChatReply("*sips coffee* nah"), "nah");
+  assert.equal(cleanChatReply("ok bro *leans back in chair*"), "ok bro");
+  assert.equal(cleanChatReply("*image of a frog*\nthere"), "there");
 });

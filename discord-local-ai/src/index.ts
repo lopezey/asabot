@@ -877,7 +877,7 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false){
       }
       const ownRepeat=!chimeIn&&allLinesCopied(out,earlierLines);
       if(!ownRepeat)out=stripCopiedLines(out,shownLines);
-      out=stripLeadingAddress(out,[...chatNames,name]);
+      out=stripLeadingAddress(out,asksToNameSomeone(said+" "+(bareReplying?.said||""))?[name]:[...chatNames,name]);
       if(weirdMessage(said))out=out.replace(/^@\S+\s+(?=\S)/,""); // never points at anyone here
       if(!out||(chimeIn&&isSkip(out))){
         if(!chimeIn)console.warn("Dropped an empty or copied reply to:",said.slice(0,120));
