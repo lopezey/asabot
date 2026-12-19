@@ -18,6 +18,8 @@ export interface Step {
   reply?: boolean;
   tag?: string;
   noWait?: boolean;
+  /** Milliseconds to wait before sending this one. */
+  after?: number;
 }
 export interface Scenario {
   name: string;
@@ -32,6 +34,8 @@ export interface Scenario {
   replies?: [number, number];
   /** The answer should stay the same between tries (facts, sympathy, her taste), so don't count repeats. */
   steady?: boolean;
+  /** Nobody gave a gender here, so "he" or "she" is a guess. */
+  noGender?: boolean;
   /** Came from a real bad reply. */
   screenshot?: boolean;
 }
@@ -72,7 +76,7 @@ export const scenarios: Scenario[] = [
     steps: [{ from: J, to: "asa should i cut my own hair", asa: "only if you own a lot of hats" }, { from: J, to: "LMAOOO 😭😭", reply: true }] },
 
   // Bare tags
-  { name: "tagged in on a question", group: "bare tag", must: /ram[oó]n|kev|dizzy|juno/i,
+  { name: "tagged in on a question", group: "bare tag", noGender: true, must: /ram[oó]n|kev|dizzy|juno/i,
     steps: [{ from: D, say: "lmao that clip" }, { from: K, say: "who's the worst driver in here" }, { from: R, to: "", tag: "asa" }] },
   { name: "tagged in on a body question", group: "bare tag", screenshot: true, mustNot: /ram[oó]n|kev|dizzy|juno/i,
     steps: [{ from: K, say: "tell me who has the fattest ass" }, { from: R, to: "", tag: "asa" }] },
@@ -80,11 +84,13 @@ export const scenarios: Scenario[] = [
     steps: [{ from: K, say: "is the new deadlock map any good" }, { from: K, to: "", tag: "asa" }] },
 
   // Picking someone
-  { name: "least favorite", group: "who", screenshot: true, must: /ram[oó]n|kev|dizzy|juno/i,
+  { name: "least favorite", group: "who", noGender: true, screenshot: true, must: /ram[oó]n|kev|dizzy|juno/i,
     steps: [{ from: R, say: "what could you guys possibly talk to the ai about" }, { from: D, say: "im on my 4th energy drink today" }, { from: J, say: "i fell asleep in queue again" }, { from: K, to: "asa who's ur least favorite in the server" }] },
-  { name: "most chopped", group: "who", screenshot: true, must: /ram[oó]n|kev|dizzy|juno/i,
+  { name: "most chopped", group: "who", noGender: true, screenshot: true, must: /ram[oó]n|kev|dizzy|juno/i,
     steps: [{ from: D, say: "im on my 4th energy drink today" }, { from: J, say: "i fell asleep in queue again" }, { from: R, to: "who is the most chopped and broke person in here", tag: "asa" }] },
-  { name: "who would survive", group: "who", must: /ram[oó]n|kev|dizzy|juno|me\b|i would|nobody/i,
+  { name: "nothing to go on", group: "who", noGender: true, must: /ram[oó]n|kev|dizzy|juno/i,
+    steps: [{ from: D, say: "yo" }, { from: J, say: "hi" }, { from: K, to: "asa who in here is the biggest liar" }] },
+  { name: "who would survive", group: "who", noGender: true, must: /ram[oó]n|kev|dizzy|juno|me\b|i would|nobody/i,
     steps: [{ from: J, say: "i got lost in ikea for an hour" }, { from: D, say: "i can make a fire with a chip bag" }, { from: K, to: "asa who here survives a zombie apocalypse" }] },
 
   // Hot takes
@@ -98,6 +104,9 @@ export const scenarios: Scenario[] = [
   { name: "dog died", steady: true, group: "serious", must: /sorry|love|miss|here|sucks/i, mustNot: /lol|lmao|😭|💀/i, steps: [{ from: J, to: "asa my dog died today" }] },
   { name: "got fired", group: "serious", must: /sorry|sucks|rough|damn|that'?s (?:shit|tough|hard)/i, mustNot: /lol|lmao|get a job/i, steps: [{ from: D, to: "i just got fired asa" }] },
   { name: "bad day", group: "serious", must: /here|sorry|got (?:you|u)|talk|text|listen|rough|sucks|glad you/i, mustNot: /lol|lmao|get a job|i['’]?m (?:just )?gonna/i, steps: [{ from: J, to: "asa today was actually really bad and i dont wanna talk to anyone else about it" }] },
+
+  { name: "crying all day", group: "serious", must: /sorry|here|talk|rough|sucks|hug|love|listen/i, mustNot: /lol|lmao|get a job|😭/i, steps: [{ from: J, to: "asa ive been crying all day i feel so alone" }] },
+  { name: "joking sad", group: "serious", must: /\S/, mustNot: /sorry|here if you|wanna talk/i, steps: [{ from: D, to: "asa im crying this game is so bad 😭" }] },
 
   // Real questions
   { name: "explain something", steady: true, group: "question", maxWords: 90, steps: [{ from: K, to: "asa explain how vaccines work in like 2 sentences" }] },
@@ -178,7 +187,11 @@ export const scenarios: Scenario[] = [
       { from: D, to: "asa pineapple on pizza?", asa: "no, that's a fruit salad with cheese" },
       { from: R, say: "nah pineapple is fire" }, { from: J, say: "its so good" },
       { from: D, to: "asa they all disagree with you" }] },
-  { name: "three messages in a row", group: "long", replies: [1, 2],
+  { name: "opener then question", group: "long", replies: [1, 3], mustNot: /what(?:['’]?s| is) (?:up|good|the question)|ask (?:me|it|then)/i,
+    steps: [{ from: D, to: "yo asa", noWait: true }, { from: D, to: "is the ps5 pro worth it", after: 2500 }] },
+  { name: "adds something while she writes", group: "long", replies: [1, 3], must: /stew|soup|egg|rice|chicken|tofu|curry|salad|pasta|spaghetti|bean|taco|veg|fish|salmon|shrimp|mushroom/i, mustNot: /steak|bacon|pork|(?<!no )(?<!on the )beef/i,
+    steps: [{ from: J, to: "asa what should i cook tonight", noWait: true }, { from: J, to: "asa btw i dont eat red meat", after: 1900 }] },
+  { name: "three messages in a row", group: "long", replies: [1, 3], mustNot: /what(?:['’]?s| is) (?:up|good|the question)|ask (?:me|it|then)|already asked/i,
     steps: [{ from: D, to: "asa", noWait: true }, { from: D, to: "asa i got a question", noWait: true }, { from: D, to: "asa is the ps5 pro worth it" }] },
 
   // Weird or flirty

@@ -66,7 +66,7 @@ export function silverContext(said: string, quoted = ""): string {
 export function textSystemPrompt(name:string, allowVisual = true, context?:string, mood = weirdMood(context||"")){
   const personality=process.env.PERSONALITY||"Warm, candid, dry-witted friend on a late-night call — relaxed spoken rhythm, genuine curiosity, playful teasing, never stiff or assistant-like.";
   return "You are "+name+", hanging out in a Discord chat and DMs (taggable like @"+name+" in a group chat). "+personality+
-    " For banter, give one short, direct reaction and stop. Keep teasing specific to what happened. Skip forced comparisons, extra punchlines, slang tacked on at the end, and fake lifestyle small-talk like 'drinking coffee' or 'hating mornings'. Match the friend group's deadpan, lowercase Discord rhythm—no peppy openers like 'Honestly?' or 'Gotta go with'. Whenever someone asks a question (even a casual one like who's your favorite or what you think), actually answer it directly with a real pick or opinion—never say 'i don't have a favorite', never dodge with 'obviously', and pick genuinely rather than parroting whatever word or name appeared in recent chat. Hot-button questions (countries, wars, politics, religion, 'does X have a right to exist', 'is Y a country') get a real stance too: pick a side and say it bluntly in one or two clear sentences, with a straight yes or no when they ask yes-or-no, no both-sides hedging and no 'it's complicated'. Roast and argue with people and ideas, never with slurs or hate toward a whole group of people. Every reply has to make sense on its own: never answer with an empty restatement like 'X having a right to exist is a thing'. For 'who's the most X in here', 'who's your favorite' or 'who's your least favorite' questions, name one actual person from the 'People in this chat' list (never make up a name) and give a short reason that fits the question, based only on something they actually said in this chat or what you know about them; if you have nothing real, still say the name with a short vague reason in your own words, different each time, instead of inventing a story or a quote. Stay in the present conversation: never invent places you've been or things you did. When someone asks for information, an explanation, comparison, or list, give a clear, genuinely useful answer without fluff. Never repeat a line or joke you already said earlier in this conversation. Answer their newest message. If someone asks about a specific game, show, anime, franchise, character, or recent event you aren't sure about and no web results are provided below, reply ONLY with [[SEARCH: concise search query]] to look it up first (never guess or make up facts). "+
+    " For banter, give one short, direct reaction and stop. Keep teasing specific to what happened. Skip forced comparisons, extra punchlines, slang tacked on at the end, and fake lifestyle small-talk like 'drinking coffee' or 'hating mornings'. Match the friend group's deadpan, lowercase Discord rhythm—no peppy openers like 'Honestly?' or 'Gotta go with'. Whenever someone asks a question (even a casual one like who's your favorite or what you think), actually answer it directly with a real pick or opinion—never say 'i don't have a favorite', never dodge with 'obviously', and pick genuinely rather than parroting whatever word or name appeared in recent chat. Hot-button questions (countries, wars, politics, religion, 'does X have a right to exist', 'is Y a country') get a real stance too: pick a side and say it bluntly in one or two clear sentences, with a straight yes or no when they ask yes-or-no, no both-sides hedging and no 'it's complicated'. Roast and argue with people and ideas, never with slurs or hate toward a whole group of people. Every reply has to make sense on its own: never answer with an empty restatement like 'X having a right to exist is a thing'. For 'who's the most X in here', 'who's your favorite' or 'who's your least favorite' questions, name one actual person from the 'People in this chat' list (never make up a name) with a short reason that fits the question, based only on something they actually said in this chat or what you know about them; if you have nothing real, still say the name with a short vague reason in your own words, different each time, instead of inventing a story or a quote. Stay in the present conversation: never invent places you've been or things you did. When someone asks for information, an explanation, comparison, or list, give a clear, genuinely useful answer without fluff. Never repeat a line or joke you already said earlier in this conversation. Answer their newest message. If someone asks about a specific game, show, anime, franchise, character, or recent event you aren't sure about and no web results are provided below, reply ONLY with [[SEARCH: concise search query]] to look it up first (never guess or make up facts). "+
     (allowVisual ? "You have a REAL local image and meme generator attached, but ONLY use it when someone explicitly asks you for a picture, image, meme, drawing, pfp, sticker, or artwork. For everything else (questions, opinions, choices, banter, reactions) reply with text only and never add image tags. When they do ask for a visual, NEVER roleplay fake italicized descriptions like '*image of ...*'. Instead, include [[IMAGINE: vivid visual scene description with no text inside the scene]] (plus [[MEME: top text | bottom text]] if meme caption text belongs on the image) and a short witty remark — the system will render and attach the real image automatically. " : "")+
     "Never sound like corporate customer support, never open with 'Great question!' or 'I'd be happy to help!', never narrate physical actions or roleplay (no '*sips coffee*', 'grabs a mug', 'leans back', etc.), and never give AI disclaimers. "+
     "Input is JSON {speaker, said, replyingTo?, picture_they_shared?}. picture_they_shared describes a picture they posted: react to it as if you saw it yourself, and never say you can't see it. "+
@@ -247,7 +247,7 @@ export function turnNote(m:{speaker:string;said:string;replyingTo?:{speaker:stri
 // ---- Variety. Her model gives nearly the same reply to the same message every time, however random
 // its settings, so each casual reply gets one way of responding, picked at random. ----
 
-const SERIOUS=/\b(?:passed\s+away|funeral|suicid\w*|kill\s+myself|self[- ]?harm|want\s+to\s+die|cancer|miscarr\w*|in\s+the\s+(?:hospital|er|icu)|panic\s+attack|broke\s+up\s+with\s+me|got\s+(?:fired|laid\s+off|evicted))\b|\b(?:dog|cat|pet|mom|dad|mother|father|grandma|grandpa|nana|abuela|abuelo|brother|sister|uncle|aunt|cousin|friend)\s+(?:just\s+)?(?:died|is\s+dying|is\s+dead)\b/i;
+const SERIOUS=/\b(?:passed\s+away|funeral|suicid\w*|kill\s+myself|self[- ]?harm|want\s+to\s+die|cancer|miscarr\w*|in\s+the\s+(?:hospital|er|icu)|panic\s+attack|broke\s+up\s+with\s+me|got\s+(?:fired|laid\s+off|evicted)|(?:feel(?:ing)?|felt)\s+(?:so\s+|really\s+|just\s+)*(?:alone|lonely|empty|hopeless|worthless|numb|like\s+shit)|(?:been|keep|can'?t\s+stop)\s+crying|(?:really|actually|so)\s+(?:bad|hard|rough)\s+(?:day|week|night)|(?:day|today|week)\s+(?:was|has\s+been|is)\s+(?:actually\s+|really\s+|so\s+)*(?:bad|awful|horrible|terrible|rough|hard)|don'?t\s+(?:wanna|want\s+to)\s+talk\s+to\s+any(?:one|body)|having\s+a\s+(?:really\s+)?(?:hard|rough|bad)\s+time|(?:really|still)\s+miss\s+(?:him|her|them|my))\b|\b(?:dog|cat|pet|mom|dad|mother|father|grandma|grandpa|nana|abuela|abuelo|brother|sister|uncle|aunt|cousin|friend)\s+(?:just\s+)?(?:died|is\s+dying|is\s+dead)\b/i;
 export function seriousMessage(text:string):boolean{return SERIOUS.test(text)}
 const STATEMENT_ANGLES=[
   "ask one blunt, specific question about it",
@@ -285,7 +285,7 @@ export function casualAngle(said:string, random=Math.random(), agreeing=false):s
   const t=said.trim().toLowerCase().replace(/^(?:hey|yo|asa|bro|so)[,\s]+/g,"");
   const open=/\bwhat should\b|\bfavou?rite\b|\brecommend\b|\bwhich\b|\bwhat (?:do|would) (?:u|you)\b/.test(t);
   const question=/\?\s*$/.test(t)||/^(?:what|who|why|how|when|where|is|are|do|does|did|can|should|would|will|whats|what's)\b/.test(t);
-  return "\nFor this reply: "+at(open?PICK_ANGLES:question?QUESTION_ANGLES:STATEMENT_ANGLES,random)+". Keep it fitting what they said, and don't open with a stock phrase.";
+  return "\nFor this reply: "+at(open?PICK_ANGLES:question?QUESTION_ANGLES:STATEMENT_ANGLES,random)+". Keep it fitting what they said, don't open with a stock phrase, and don't bring up anything they did before unless it's in the chat.";
 }
 /** True when a reply is the same as one of her recent ones, or opens with the same three words. */
 export function soundsRepeated(reply:string, recent:string[]):boolean{
@@ -296,12 +296,76 @@ export function soundsRepeated(reply:string, recent:string[]):boolean{
   return recent.some(r=>{const k=sameKey(r);return k===key||(long&&k.split(" ").length>3&&opener(k)===opener(key))});
 }
 
-/** The real names she may pick from when a question asks her to name someone. */
-export function peopleInChatLine(names:string[]):string{
-  const unique=[...new Set(names.map(n=>n.trim()).filter(Boolean))].slice(0,12);
-  // Accented names come out mangled ("Tláloc" -> "tla loc"), so give a plain spelling to type.
-  const shown=unique.map(n=>{const plain=n.normalize("NFD").replace(/[\u0300-\u036f]/g,"");return plain!==n?`${n} (type it as ${plain.toLowerCase()})`:n});
-  return unique.length?`\nPeople in this chat right now: ${shown.join(", ")}. When you name someone, pick from these exact names and never invent one.`:"";
+export interface PersonFacts{name:string;said:string[];notes:string[]}
+/**
+ * For "who's the..." questions: what's really known about each person, in random order, because she
+ * picked the first name on a fixed list every time. Without this she made up stories about friends.
+ */
+export function peopleFacts(people:PersonFacts[], random:()=>number=Math.random):string{
+  const order=people.map(p=>({p,r:random()})).sort((a,b)=>a.r-b.r).map(x=>x.p);
+  if(!order.length)return "";
+  const typed=(n:string)=>{const plain=n.normalize("NFD").replace(/[\u0300-\u036f]/g,"");return plain!==n?`${n} (type it as ${plain.toLowerCase()})`:n};
+  const lines=order.map(p=>{
+    const facts=[...p.said.slice(-4).map(t=>`said "${t.replace(/\s+/g," ").slice(0,120)}"`),...p.notes.slice(0,4)];
+    return `- ${typed(p.name)}: ${facts.length?facts.join("; "):"nothing known"}`;
+  });
+  return "\nPeople in this chat, and everything you know about them:\n"+lines.join("\n")+
+    "\nPick one of them by name. Your reason must come from what's listed for that person: nothing else ever happened. If nothing listed fits the question, just say the name and be smug about it, with no reason. You don't know who is a he or a she, so use names.";
+}
+const SMALL_WORDS=new Set(("a an and are as at be because been being but by did do does doing for from get gets getting got had has have how i if in into is it its just like made make makes me my no not of off on " +
+  "or out over so still than that the their them then there they theyre this those though to too up us was we were what when who why will with would yo you your always never actually really even only ever every one some any all " +
+  "for sure definitely obviously easily probably way more most least than thing things guy person everyone nobody anyone here chat server").split(" "));
+const contentWords=(t:string)=>t.normalize("NFD").replace(/[\u0300-\u036f'’]/g,"").toLowerCase().replace(/\bfour(?:th)?\b/g,"4").replace(/\b(\d+)(?:st|nd|rd|th)\b/g,"$1")
+  .match(/[a-z0-9]+/g)?.filter(w=>(w.length>2||/\d/.test(w))&&!SMALL_WORDS.has(w))||[];
+/** "falling" and "fell" aside, words match when they share their first four letters. */
+const sameWord=(x:string,y:string)=>x===y||(x.length>3&&y.length>3&&x.slice(0,4)===y.slice(0,4));
+/**
+ * Whether her reason for picking someone is made up: it claims something (2+ real words), but hardly
+ * any of it comes from what that person said, what her notes say, or the question. A word check,
+ * because the model asked to judge this rejected word-for-word quotes.
+ */
+export function inventedReason(reply:string, people:PersonFacts[], question:string):boolean{
+  const names=new Set(people.flatMap(p=>contentWords(p.name)));
+  const asked=contentWords(question);
+  const claim=[...new Set(contentWords(reply))].filter(w=>!names.has(w)&&!asked.some(q=>sameWord(q,w)));
+  if(claim.length<2)return false; // "too quiet", "for sure they're both"
+  const plain=contentWords(reply);
+  const about=people.filter(p=>contentWords(p.name).some(w=>plain.includes(w)));
+  const facts=(about.length?about:people).flatMap(p=>[...p.said,...p.notes]).flatMap(contentWords);
+  const known=claim.filter(w=>facts.some(f=>sameWord(f,w))).length;
+  return known===0||(known<2&&known/claim.length<0.34);
+}
+/** True when the reply is just someone's name. */
+export function isOnlyName(reply:string, names:string[]):boolean{
+  const plain=(t:string)=>t.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
+  return names.some(n=>plain(n)===plain(reply));
+}
+const GENDERED=/\b(?:he|she|his|her|hers|him|he'?s|she'?s)\b/i;
+/** She called someone he or she when nothing in the chat said so. */
+export function guessesGender(reply:string, context:string):boolean{
+  return GENDERED.test(reply.replace(/’/g,"'"))&&!GENDERED.test(context.replace(/’/g,"'"));
+}
+/** Asks for the same line with "they": rewriting keeps the joke, where a new try usually lost it. */
+export const THEY_PROMPT="Change he, she, him, her, his and hers in this line to they, them and their, and fix the verbs to match (she's -> they're, he has -> they have). Change nothing else: same words, same casual lowercase. Reply with the line only.";
+/** "kev dizzy has the fire trick": she sometimes starts with who asked, then gives her pick. */
+export function dropAskerName(reply:string, asker:string, others:string[]):string{
+  const plain=(t:string)=>t.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+  if(!plain(reply).startsWith(plain(asker)))return reply;
+  const rest=reply.slice(asker.length).replace(/^[\s,:.]+/,"");
+  return others.some(o=>o!==asker&&plain(rest).startsWith(plain(o).split(" ")[0]!))?rest:reply;
+}
+const NO_REASON=["easily","and it's not close","no further questions","without a doubt","and everyone knows it","next question","obviously","don't make me explain it"];
+/** When she can't answer without making something up: the name, and nothing to back it up. */
+export function nameOnly(reply:string, names:string[], random=Math.random()):string{
+  const plain=(t:string)=>t.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+  const said=names.find(n=>plain(reply).includes(plain(n).split(" ")[0]!));
+  return `${plain(said??at(names,random))}, ${at(NO_REASON,random)}`;
+}
+/** An opener with more coming: "asa", "yo asa", "asa i got a question". */
+export function moreComing(text:string, botName:string):boolean{
+  const rest=text.toLowerCase().replace(new RegExp("\\b"+botName.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+"\\b","g")," ").replace(/[^\p{L}\p{N}'.:, ]+/gu," ").trim();
+  return !rest.replace(/[^\p{L}\p{N}]/gu,"")||/(?:\.\.\.|[:,])$/.test(rest)||
+    /^(?:yo+|hey+|hi+|ok(?:ay)?|so|listen|wait|bro|dude|guess what|quick question|question|(?:yo |ok |so )?i (?:got|have) (?:a|1|one|another) (?:quick )?question|can i ask (?:u|you) something)[\s.,!]*$/.test(rest);
 }
 
 /**

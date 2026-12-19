@@ -79,7 +79,7 @@ export async function* generate(messages:Message[], signal:AbortSignal):AsyncGen
 // search can take well over a minute, so give text replies more time than voice.
 export const chatTimeoutMs=Number(process.env.CHAT_TIMEOUT_MS)||180_000;
 
-export async function chatReply(messages:Message[], signal:AbortSignal, training = false):Promise<string>{
+export async function chatReply(messages:Message[], signal:AbortSignal, training = false, temperature = 0.68):Promise<string>{
   const hasImages=messages.some(m=>m.images&&m.images.length>0);
   const targetModel=hasImages?visionModel:model;
   const payload=(m:string)=>JSON.stringify({model:m,messages,stream:false,
@@ -87,7 +87,7 @@ export async function chatReply(messages:Message[], signal:AbortSignal, training
     keep_alive:keepAlive,
     options:training
       ? {seed:Math.floor(Math.random()*2147483647),temperature:0.87,top_p:0.93,repeat_penalty:1.08,num_predict:180,num_ctx:numCtx}
-      : {temperature:0.68,top_p:0.9,repeat_penalty:1.08,num_predict:REPLY_TOKENS,num_ctx:numCtx}});
+      : {temperature,top_p:0.9,repeat_penalty:1.08,num_predict:REPLY_TOKENS,num_ctx:numCtx}});
   let r=await fetch(ollama+"/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},
     body:payload(targetModel),signal:AbortSignal.any([signal,AbortSignal.timeout(chatTimeoutMs)])});
   if(!r.ok&&hasImages&&targetModel!==model){

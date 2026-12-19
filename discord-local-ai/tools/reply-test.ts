@@ -6,6 +6,7 @@
  *   npm run reply-test -- --label baseline --tries 5
  *   npm run reply-test -- --only "least favorite,greeting" --tries 3
  *   npm run reply-test -- --compare baseline
+ *   npm run reply-test -- --only greeting --prompts   (also saves everything the model was sent)
  *   npm run reply-test -- --rescore baseline     (after changing the rules)
  *
  * Uses OLLAMA_MODEL (or --model). Reports go to data/reply-test/<label>.md and .json.
@@ -66,7 +67,7 @@ Client.prototype.login = async function (this: Client) {
 };
 
 // Every model call goes through here: scripted lines are answered on the spot, the rest is measured.
-interface Call { ms: number; promptChars: number; ctxTokens: number; written: number }
+interface Call { prompt?: unknown; answer?: string; ms: number; promptChars: number; ctxTokens: number; written: number }
 let scripted: string | undefined;
 let calls: Call[] = [];
 let thinking = 0; // model calls still running
@@ -81,9 +82,9 @@ globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestIni
   const started = performance.now();
   thinking++;
   const r = await realFetch(input, init).finally(() => { thinking--; lastThought = performance.now(); });
-  const data = (await r.clone().json().catch(() => ({}))) as { prompt_eval_count?: number; eval_count?: number };
+  const data = (await r.clone().json().catch(() => ({}))) as { prompt_eval_count?: number; eval_count?: number; message?: { content?: string } };
   const messages = (JSON.parse(body) as { messages: { content: string }[] }).messages;
-  calls.push({ ms: performance.now() - started, promptChars: messages.reduce((n, m) => n + m.content.length, 0), ctxTokens: data.prompt_eval_count || 0, written: data.eval_count || 0 });
+  calls.push({ ...(process.argv.includes("--prompts") ? { prompt: messages, answer: data.message?.content } : {}), ms: performance.now() - started, promptChars: messages.reduce((n, m) => n + m.content.length, 0), ctxTokens: data.prompt_eval_count || 0, written: data.eval_count || 0 });
   return r;
 }) as typeof fetch;
 
@@ -172,6 +173,7 @@ function check(s: Scenario, text: string[], timedOut: boolean): string[] {
     const quote = key(plain(m[1] || m[2] || ""));
     if (quote.includes(" ") && !key(heard).includes(quote)) problems.push(`invented quote? "${quote}"`);
   }
+  if (s.noGender && /\b(?:he|she|his|her|him|hers)\b/i.test(whole)) problems.push("guessed he or she");
   if (/\[\[|\{"|speaker|replyingTo/i.test(whole)) problems.push("leaked instructions");
   return problems;
 }
@@ -200,6 +202,7 @@ async function runOnce(s: Scenario): Promise<Reply> {
       channel.history.push(m);
       continue;
     }
+    if (step.after) await wait(step.after);
     const tag = step.tag ? `<@${ids.get(step.tag)}> ` : "";
     const target = step.reply ? [...channel.history].reverse().find(m => m.author.id === ASA) : undefined;
     const m = new FakeMessage(channel, step.from, (tag + (step.to || "")).trim(), target);

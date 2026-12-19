@@ -172,11 +172,10 @@ test("she's likelier to join in when more people react, and picks only from the 
 });
 
 test("she only names real people, spelled so she can type them, and drops a leading @name", async () => {
-  const { peopleInChatLine, stripLeadingAddress } = await import("../src/policy.ts");
-  const line = peopleInChatLine(["Tláloc", "tel aviv 2026", "Tláloc", ""]);
-  assert.match(line, /Tláloc \(type it as tlaloc\), tel aviv 2026\./);
-  assert.match(line, /never invent one/);
-  assert.equal(peopleInChatLine([]), "");
+  const { peopleFacts, stripLeadingAddress } = await import("../src/policy.ts");
+  const line = peopleFacts([{ name: "Tláloc", said: ["im broke"], notes: ["mains silver"] }, { name: "tel aviv 2026", said: [], notes: [] }], () => 0);
+  assert.match(line, /- Tláloc \(type it as tlaloc\): said "im broke"; mains silver\n- tel aviv 2026: nothing known/);
+  assert.equal(peopleFacts([]), "");
   assert.equal(stripLeadingAddress("@tel aviv 2026 tlaloc, just the vibes", ["tel aviv 2026"]), "tlaloc, just the vibes");
   assert.equal(stripLeadingAddress("tel aviv 2026: bro 😭", ["tel aviv 2026"]), "bro 😭");
   assert.equal(stripLeadingAddress("tel aviv 2026", ["tel aviv 2026"]), "tel aviv 2026", "a reply that's only the name stays");
@@ -271,4 +270,43 @@ test("emphasized words stay in her reply, stage directions don't", () => {
   assert.equal(cleanChatReply("*sips coffee* nah"), "nah");
   assert.equal(cleanChatReply("ok bro *leans back in chair*"), "ok bro");
   assert.equal(cleanChatReply("*image of a frog*\nthere"), "there");
+});
+
+test("who-questions get real facts in random order, and a name without a story as a last resort", async () => {
+  const { peopleFacts, guessesGender, nameOnly } = await import("../src/policy.ts");
+  const people = ["a1", "b2", "c3"].map(name => ({ name, said: [], notes: [] }));
+  let i = 0;
+  const firsts = new Set(Array.from({ length: 12 }, () => peopleFacts(people, () => ((i += 7) % 10) / 10).match(/- (\w+):/)![1]));
+  assert.ok(firsts.size >= 2, "not always the same person on top");
+  assert.ok(guessesGender("dizzy, she drives like a maniac", "dizzy im on my 4th energy drink"));
+  assert.ok(!guessesGender("dizzy, she earned it", "she bought a chair"), "someone in the chat said she");
+  assert.ok(!guessesGender("dizzy with the 4th energy drink", ""));
+  const { inventedReason, isOnlyName } = await import("../src/policy.ts");
+  const real = [
+    { name: "Dizzy", said: ["im on my 4th energy drink today", "i can make a fire with a chip bag"], notes: [] },
+    { name: "Juno", said: ["i got lost in ikea for an hour", "i fell asleep in queue again"], notes: ["mains seven in deadlock"] },
+    { name: "Ramón", said: [], notes: [] }
+  ];
+  for (const t of [
+    "juno because they got lost in ikea for an hour and still made it out", "dizzy with 4 energy drinks and no sleep money", "juno for sure they fell asleep in queue again",
+    "dizzy, they made a fire with a chip bag", "ramon, obviously", "dizzy for sure they're both", "dizzy for being on their 4th energy drink and still broke", "juno, still maining seven"
+  ]) assert.ok(!inventedReason(t, real, "who is the most chopped and broke person in here"), t);
+  for (const t of [
+    "dizzy. she once drove through a stop sign and kept going", "ramon because he never responds to my memes", "ramon for stealing my jokes again",
+    "dizzy has a habit of cutting off at red lights", "juno swerved into a mailbox last week", "ramon because he types like a robot"
+  ]) assert.ok(inventedReason(t, real, "who's the worst driver in here"), t);
+  assert.ok(isOnlyName("ramon.", ["Ramón"]) && !isOnlyName("ramon, easily", ["Ramón"]));
+  const { dropAskerName } = await import("../src/policy.ts");
+  assert.equal(dropAskerName("kev 2026 Dizzy has the fire trick", "kev 2026", ["kev 2026", "Dizzy"]), "Dizzy has the fire trick");
+  assert.equal(dropAskerName("kev 2026, easily", "kev 2026", ["kev 2026", "Dizzy"]), "kev 2026, easily", "the asker can be the answer");
+  assert.match(nameOnly("ramon because he stole my jokes", ["Ramón", "Dizzy"], 0), /^ramon, easily$/);
+  assert.match(nameOnly("nobody", ["Ramón", "Dizzy"], 0.99), /^dizzy, /);
+});
+
+test("she waits when someone is clearly about to say more", async () => {
+  const { moreComing, seriousMessage } = await import("../src/policy.ts");
+  for (const t of ["asa", "yo asa", "asa i got a question", "hey asa!", "so asa...", "asa guess what", ""]) assert.ok(moreComing(t, "Asa"), t);
+  for (const t of ["asa is the ps5 pro worth it", "fuck you asa", "asa whats good", "can I crack u", "😭 asa same"]) assert.ok(!moreComing(t, "Asa"), t);
+  for (const t of ["asa today was actually really bad", "ive been crying all day i feel so alone", "i dont wanna talk to anyone", "i feel like shit"]) assert.ok(seriousMessage(t), t);
+  for (const t of ["im crying this game is so bad 😭", "this game is really bad", "i miss the old map"]) assert.ok(!seriousMessage(t), t);
 });

@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { downsample, upsample, rms } from "./audio.ts";
 import { health, transcribe, synthesize, generate, chatReply, warmModel, describeImage, chatTimeoutMs, promptBudget, model as activeModel, setActiveModel, listInstalledModels, type Message } from "./local.ts";
 import { shouldReply, cleanSpeech, cleanChatReply, stripBotMention, silenceMs, settleMs,
-  addressedToBot, followsUpBot, otherTags, pickOpenQuestion, peopleInChatLine, stripLeadingAddress, asksToNameSomeone, turnNote, weirdMood, weirdMessage, bodyQuestion, weirdComeback, casualAngle, soundsRepeated, seriousMessage, asksHerTaste, asksAboutChat, emptyComeback, joinReactionChance, parseReactionChoice, botMayReply, splitIntoBursts, typingDelayMs, shouldChimeIn, isSkip,
+  addressedToBot, followsUpBot, otherTags, pickOpenQuestion, stripLeadingAddress, asksToNameSomeone, turnNote, weirdMood, weirdMessage, bodyQuestion, weirdComeback, casualAngle, soundsRepeated, seriousMessage, asksHerTaste, asksAboutChat, emptyComeback, peopleFacts, inventedReason, isOnlyName, guessesGender, dropAskerName, THEY_PROMPT, nameOnly, moreComing, type PersonFacts, joinReactionChance, parseReactionChoice, botMayReply, splitIntoBursts, typingDelayMs, shouldChimeIn, isSkip,
   spokenText, systemPrompt, textSystemPrompt, silverContext, helpText, type Mode, type Utterance } from "./policy.ts";
 import { audioReady, watchConnection } from "./connection.ts";
 import { AmphionCall } from "./amphion/call.ts";
@@ -610,7 +610,50 @@ function scheduleChimeIn(msg:DiscordMessage){
   },6000+Math.random()*14000);
 }
 
-async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false){
+/**
+ * Quick messages from one person are answered together, like a friend who waits for you to finish.
+ * A group stays open until her answer starts going out: a message that comes in while she's still
+ * writing makes her start over with everything.
+ */
+interface MessageGroup{msgs:DiscordMessage[];first:number;timer?:NodeJS.Timeout;running:boolean;sent:boolean;learned:boolean;stop:AbortController}
+const messageGroups=new Map<string,MessageGroup>();
+const groupKey=(msg:DiscordMessage)=>msg.channelId+":"+msg.author.id;
+/** Adds to this person's open group, if there is one. */
+function joinGroup(msg:DiscordMessage):boolean{
+  const g=messageGroups.get(groupKey(msg));
+  if(!g||g.sent||g.msgs.length>=8)return false;
+  g.msgs.push(msg);
+  if(g.running)g.stop.abort();
+  else waitForMore(g,msg);
+  return true;
+}
+function collect(msg:DiscordMessage){
+  if(joinGroup(msg))return;
+  const g:MessageGroup={msgs:[msg],first:Date.now(),running:false,sent:false,learned:false,stop:new AbortController()};
+  messageGroups.set(groupKey(msg),g);
+  waitForMore(g,msg);
+}
+function waitForMore(g:MessageGroup,msg:DiscordMessage){
+  if(g.timer)clearTimeout(g.timer);
+  const pause=moreComing(stripBotMention(msg.content||"",client.user!.id),name)&&!msg.attachments.size?4500:1200;
+  g.timer=setTimeout(()=>void answerGroup(g).catch(err=>console.error("Answering a message group failed:",(err as Error).message)),
+    Math.max(0,Math.min(pause,g.first+9000-Date.now())));
+}
+async function answerGroup(g:MessageGroup){
+  const key=groupKey(g.msgs[0]!);
+  g.running=true;
+  try{
+    // Starting over is capped, so someone who never stops typing still gets an answer.
+    for(let round=0;round<3;round++){
+      await chatChain; // while she's busy with someone else, more lines can still join
+      g.stop=new AbortController();
+      if(round===2&&messageGroups.get(key)===g)messageGroups.delete(key);
+      await handleChatMessage(g.msgs[g.msgs.length-1]!,false,true,g);
+      if(g.sent||!g.stop.signal.aborted)break;
+    }
+  }finally{if(messageGroups.get(key)===g)messageGroups.delete(key)}
+}
+async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,batch?:MessageGroup){
   if(msg.webhookId||msg.system||!client.user||msg.author.id===client.user.id)return;
   if(!("send" in msg.channel))return;
   const channel=msg.channel;
@@ -632,7 +675,7 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false){
     // Like a person in the channel: answer a tag, a reply to one of her messages, or her name.
     const tagged=msg.mentions.has(botId,{ignoreEveryone:true,ignoreRoles:true});
     const repliedToBot=msg.mentions.repliedUser?.id===botId;
-    const addressed=chimeIn||addressedToBot({tagged,repliedToBot,text:msg.content||""},name)||
+    const addressed=chimeIn||!!batch||addressedToBot({tagged,repliedToBot,text:msg.content||""},name)||
       await followsUpHerLastMessage(msg,botId);
     // "can you call asa the n word @Grok": they're asking someone else about her. Let them answer
     // (she answers that, if it's a bot talking about her); she only steps in if they don't.
@@ -650,7 +693,8 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false){
         store.observeUtterance(msg.content,"text",name);
         corpus.add({id:msg.id,channelId:msg.channelId,authorId:msg.author.id,ts:msg.createdTimestamp,text:msg.content},name);
       }
-      scheduleChimeIn(msg);
+      // "asa" / "is the ps5 pro worth it": the second one belongs to the first.
+      if(!joinGroup(msg))scheduleChimeIn(msg);
       return;
     }
   }else if(msg.channel.type===ChannelType.DM){
@@ -660,9 +704,16 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false){
     const member=guild.members.cache.get(msg.author.id)||await guild.members.fetch(msg.author.id).catch(()=>null);
     if(!member)return;
   }else return;
+  if(!chimeIn&&!fromBot&&!batch)return collect(msg);
   if(chatPending>=6)return;
 
-  let said=stripBotMention(readableMentions(msg),botId);
+  const parts=batch?.msgs??[msg];
+  // The one with a reply, picture or voice note is the one to look at; the words come from all of them.
+  const start=parts[0]!;
+  msg=[...parts].reverse().find(m=>m.attachments.size||m.reference)??msg;
+  const texts=parts.map(m=>stripBotMention(readableMentions(m),botId)).filter(t=>t.trim());
+  const meant=texts.filter(t=>!moreComing(t,name));
+  let said=(meant.length?meant:texts.slice(-1)).join("\n");
   // A bare "@Asa" means "answer what we're talking about": what they said since her last message,
   // or the question someone else just asked (they're tagging her in to answer it).
   let bareReplying:{speaker:string;said:string}|undefined;
@@ -705,7 +756,9 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false){
   if(!chimeIn&&"sendTyping" in channel)void channel.sendTyping().catch(()=>{});
   const typing=!chimeIn&&"sendTyping" in channel?setInterval(()=>void channel.sendTyping().catch(()=>{}),7000):undefined;
   chatPending++;
-  chatChain=chatChain.then(async()=>{
+  const stop=batch?.stop.signal;
+  const within=(ms:number)=>stop?AbortSignal.any([AbortSignal.timeout(ms),stop]):AbortSignal.timeout(ms);
+  const job=chatChain=chatChain.then(async()=>{
     try{
       let incomingVoiceNote=false;
       if(audioAtt){
@@ -724,11 +777,16 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false){
 
       // She should know when it's another AI talking, so she answers it like one.
       const speaker=((msg.member?.displayName||msg.author.globalName||msg.author.username).slice(0,48)+(fromBot?" (another AI bot)":""));
-      if(!isTestRun&&!chimeIn&&!fromBot&&said!=="[sent an attachment]"&&said!=="What's going on in this image?"){
+      if(!isTestRun&&!chimeIn&&!fromBot&&!batch?.learned&&said!=="[sent an attachment]"&&said!=="What's going on in this image?"){
         if(!corpus.isOptedOut(msg.author.id))store.observeUtterance(said,incomingVoiceNote?"voice":"text",name);
         store.checkExplicitRemember(speaker,said);
+        if(batch)batch.learned=true;
       }
 
+      // These answers don't wait for the chat model, so from here on new messages get their own.
+      const quick=!chimeIn&&!fromBot&&(bodyQuestion(bareReplying?.said??said)||(asksForVisual(said)&&sexualImageRequest(said))||!!parseImagineIntent(said,!!imageAttUrl));
+      if(stop?.aborted)return;
+      if(quick&&batch)batch.sent=true;
       // 0. She doesn't make sexual pictures; say no before planning anything.
       if(!chimeIn&&!fromBot&&asksForVisual(said)&&sexualImageRequest(said)){
         await channel.send({content:REFUSE_LINE,allowedMentions:{parse:[]}});
@@ -746,7 +804,7 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false){
           {role:"user" as const,content:JSON.stringify({speaker,said:said.slice(0,700)})},{role:"assistant" as const,content:line}].slice(-16)});
         return;
       }
-      const conversation=await channelConversation(msg);
+      const conversation=await channelConversation(start);
       const shared=chatThreads.get(msg.channelId);
       // A DM that continued on Telegram: Discord doesn't have those lines, the shared thread does.
       const history=!msg.inGuild()&&shared?.telegram?shared.messages:toTurns(conversation);
@@ -825,11 +883,16 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false){
       // In the server: the people in this conversation. In DMs: only the person she's talking to.
       const profileIds=msg.inGuild()?[...(fromBot?[]:[msg.author.id]),...msg.mentions.users.keys(),...others.map(l=>l.authorId).reverse()]:[msg.author.id];
       const known=isTestRun?"":await knownPeopleSection(profileIds,fromBot?undefined:msg.author.id);
+      // "who's the worst driver in here": only what people really said, or what her notes say.
+      const naming=msg.inGuild()&&!asksAboutChat(said)&&asksToNameSomeone(said+" "+(bareReplying?.said||""));
+      const people:PersonFacts[]=naming?[...new Map(others.map(l=>[l.authorId,l.speaker])).entries()].map(([id,who])=>({name:who,
+        said:others.filter(l=>l.authorId===id).map(l=>l.text),notes:(profiles.get(id)?.notes||[]).map(n=>n.text)})):[];
+      if(naming&&!fromBot&&!people.some(p=>p.name===speaker))people.push({name:speaker,said:[],notes:(profiles.get(msg.author.id)?.notes||[]).map(n=>n.text)});
       for(const u of msg.mentions.users.values())if(u.id!==botId)chatNames.push(msg.guild?.members.cache.get(u.id)?.displayName||u.globalName||u.username);
       if(replyingTo)chatNames.push(replyingTo.speaker);
       const sys=textSystemPrompt(name,allowVisual,said+" "+(replyingTo&&replyingTo.speaker!==name?replyingTo.said:""),
           weirdMood(said+" "+(bareReplying?.said||""),recentOwn))+
-        (isTestRun?"":store.memoryPromptSection(name))+known+(msg.inGuild()&&!asksAboutChat(said)&&asksToNameSomeone(said+" "+(bareReplying?.said||""))?peopleInChatLine(chatNames):"")+examples.section+
+        (isTestRun?"":store.memoryPromptSection(name))+known+(naming?peopleFacts(people):"")+examples.section+
         formatSearchContext(searchResults)+serverInfo+catchupContext+style+(group?preferences.prompt():"")+silverContext(said,replyingTo?.said)+
         (history.length?CONVERSATION_NOTE:"")+
         (chimeIn?"":turnNote({speaker,said,replyingTo,taggedIn:!!bareReplying,afterHers,chat:conversation},name));
@@ -845,20 +908,22 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false){
       const replySys=baseSys+(banter?casualAngle(said,Math.random(),toHer):"");
       // The oldest lines go first when a long chat and a web search don't both fit.
       const prompt=(system:string):Message[]=>[{role:"system",content:system},...fitTurns(history,system,liveTurn.content,promptBudget),liveTurn];
-      let rawReply=await chatReply(prompt(replySys),AbortSignal.timeout(chatTimeoutMs));
+      // Looking something up in the chat isn't the time to be creative.
+      const heat=asksAboutChat(said)?0:undefined;
+      let rawReply=await chatReply(prompt(replySys),within(chatTimeoutMs),false,heat);
       const searchReq=rawReply.match(/^\s*\[\[\s*SEARCH\s*:\s*([^\]]+?)\s*\]\]\s*$/i);
       let answerSys=replySys;
       if(searchReq&&lookItUp&&!isTestRun&&process.env.WEB_SEARCH!=="false"){
         const extraResults=await webSearch(searchReq[1].trim());
         answerSys=replySys+formatSearchContext(extraResults)+NO_MORE_SEARCH;
-        rawReply=await chatReply(prompt(answerSys),AbortSignal.timeout(chatTimeoutMs));
+        rawReply=await chatReply(prompt(answerSys),within(chatTimeoutMs),false,heat);
       }
       rawReply=rawReply.replace(/\[\[\s*SEARCH\s*:[^\]]*\]\]/gi,"").trim();
       // Asking to search again (or nothing at all) left no answer: ask once more for a plain one,
       // so a direct question never ends in silence.
       if(!rawReply&&!chimeIn){
         console.warn("Reply was only a search request; asking for a direct answer.");
-        rawReply=(await chatReply(prompt(answerSys+NO_MORE_SEARCH),AbortSignal.timeout(chatTimeoutMs)))
+        rawReply=(await chatReply(prompt(answerSys+NO_MORE_SEARCH),within(chatTimeoutMs),false,heat))
           .replace(/\[\[\s*SEARCH\s*:[^\]]*\]\]/gi,"").trim();
       }
       const extracted=extractEmbeddedImagine(rawReply);
@@ -880,8 +945,8 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false){
       const earlierLines=ownEarlier.flatMap(c=>c.split("\n"));
       const contextLines=others.map(l=>l.text);
       // Weird messages get the group's own lines on purpose, so there only her earlier replies count.
-      // What someone said is also the right answer when they ask about it.
-      const shownLines=asksAboutChat(said)?[]:weirdMessage(said)?earlierLines:[...earlierLines,...examples.lines,...contextLines];
+      // What someone said is also the right answer when they ask about it, or a reason to pick them.
+      const shownLines=asksAboutChat(said)?[]:weirdMessage(said)||naming?earlierLines:[...earlierLines,...examples.lines,...contextLines];
       const repeats=(text:string)=>allLinesCopied(text,shownLines)||reusedWords(text,overused,said).length>0||emptyComeback(text)||((banter||weirdMessage(said)||chimeIn)&&!seriousMessage(said)&&!asksHerTaste(said)&&soundsRepeated(text,recentOwn)); // facts, sympathy and her favorites may repeat
       // Compare only casual drafts. Never shorten or replace a substantive answer for style.
       const compare=group && !allowVisual && !visionImg && !searchResults.length && !catchupContext &&
@@ -895,22 +960,47 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false){
         const retryMessages:Message[]=repeated?
           prompt(baseSys+"\n"+feedback+(banter?casualAngle(said,Math.random(),toHer):"")):
           [...prompt(replySys),{role:"assistant",content:out},{role:"user",content:feedback}];
-        const retry=await chatReply(retryMessages,AbortSignal.timeout(repeated?chatTimeoutMs:15000)).catch(()=>"");
+        const retry=await chatReply(retryMessages,within(repeated?chatTimeoutMs:15000)).catch(()=>"");
         const retryText=cleanChatReply(extractEmbeddedImagine(retry)?.cleanReply??retry);
         if(retryText&&!repeats(retryText)&&!isSkip(retryText)&&
            (repeated || (compare && casualTurn(said,retryText) && styleScore(compare,preferences,said,retryText)>styleScore(compare,preferences,said,out))))out=retryText;
         // Someone who talked to her always gets an answer, even one she's used before.
         else if(allLinesCopied(out,shownLines))out=chimeIn||!allLinesCopied(out,earlierLines)?"":out;
       }
+      // Nobody's profile says he or she, so when she guesses, the line is rewritten with "they".
+      const heard=[...conversation.map(l=>l.text),said,replyingTo?.said,...profileIds.flatMap(id=>(profiles.get(id)?.notes||[]).map(n=>n.text))].join(" ");
+      const neutral=async(text:string)=>{
+        if(!msg.inGuild()||chimeIn||!guessesGender(text,heard)||!(naming||asksAboutChat(said)||chatNames.slice(1).some(n=>text.toLowerCase().includes(n.toLowerCase()))))return text;
+        const they=cleanChatReply(await chatReply([{role:"system",content:THEY_PROMPT},{role:"user",content:text}],within(30_000),false,0).catch(()=>""));
+        return they&&!guessesGender(they,heard)&&they.length<text.length*1.5+10?they:text;
+      };
+      out=await neutral(out);
+      // Picking a friend is where she made things up, so that answer gets checked against what's
+      // known. A second bad one becomes just the name.
+      if(naming&&people.length&&!chimeIn){
+        const names=people.map(p=>p.name), question=bareReplying?.said||said;
+        const finish=(text:string)=>isOnlyName(text,names)?nameOnly(text,names):text;
+        out=dropAskerName(out,speaker,names);
+        if(inventedReason(out,people,question)){
+          const again=await neutral(dropAskerName(cleanChatReply(await chatReply(prompt(baseSys+"\nYour last try made something up. Use only what's listed for the person, or give no reason."),within(chatTimeoutMs)).catch(()=>"")),speaker,names));
+          out=again&&!inventedReason(again,people,question)?again:nameOnly(again||out,names);
+        }
+        out=finish(out);
+      }
+      if(stop?.aborted)return; // they added something: start over with it
+      const draft=out;
       const ownRepeat=!chimeIn&&allLinesCopied(out,earlierLines);
       if(!ownRepeat)out=stripCopiedLines(out,shownLines);
-      out=stripLeadingAddress(out,asksToNameSomeone(said+" "+(bareReplying?.said||""))?[name]:[...chatNames,name]);
+      out=stripLeadingAddress(out,naming?[name]:[...chatNames,name]);
       if(weirdMessage(said))out=out.replace(/^@\S+\s+(?=\S)/,""); // never points at anyone here
+      // Cleaning can leave nothing behind, but someone who talked to her always gets an answer.
+      if(!out&&!chimeIn)out=draft||cleanChatReply(rawReply)||"lol";
       if(!out||(chimeIn&&isSkip(out))){
         if(!chimeIn)console.warn("Dropped an empty or copied reply to:",said.slice(0,120));
         return;
       }
 
+      if(batch)batch.sent=true;
       rememberOwn(out);
 
       if(!chatThreads.has(msg.channelId)&&chatThreads.size>=32){
@@ -959,6 +1049,8 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false){
 
       if(!isTestRun&&!fromBot)void maybeExtractMemoryFact(speaker,said);
     }catch(err){
+      if(stop?.aborted&&!batch?.sent)return;
+      if(batch)batch.sent=true;
       console.error("Chat reply failed:",(err as Error).message);
       const content=err instanceof ImageRefusedError?REFUSE_LINE:err instanceof ImageCooldownError?COOLDOWN_LINE:"Couldn't finish that right now — "+(err as Error).message.slice(0,180);
       if(!chimeIn)await channel.send({content,allowedMentions:{parse:[]}})
@@ -968,6 +1060,7 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false){
     chatPending--;
     if(typing)clearInterval(typing);
   });
+  await job;
 }
 /** The next message after hers, soon after, that questions what she said ("so is that a yes or no"). */
 async function followsUpHerLastMessage(msg:DiscordMessage,botId:string):Promise<boolean>{
