@@ -281,6 +281,9 @@ test("who-questions get real facts in random order, and a name without a story a
   assert.ok(guessesGender("dizzy, she drives like a maniac", "dizzy im on my 4th energy drink"));
   assert.ok(!guessesGender("dizzy, she earned it", "she bought a chair"), "someone in the chat said she");
   assert.ok(!guessesGender("dizzy with the 4th energy drink", ""));
+  const { fixThey, strayScript } = await import("../src/policy.ts");
+  assert.equal(fixThey("dizzy they're got the fire trick, they're never there"), "dizzy they've got the fire trick, they're never there");
+  assert.ok(strayScript("ever try剪ing your hair", "should i cut it") && !strayScript("that says 猫", "what does 猫 mean") && !strayScript("bro 😭", ""));
   const { inventedReason, isOnlyName } = await import("../src/policy.ts");
   const real = [
     { name: "Dizzy", said: ["im on my 4th energy drink today", "i can make a fire with a chip bag"], notes: [] },

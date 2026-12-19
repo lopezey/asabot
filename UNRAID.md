@@ -39,3 +39,13 @@ All optional. Set them in Asa's **Edit** screen. If you installed her before the
 
 Alerts: a disk at 50 °C or hotter (`BUTLER_DISK_TEMP_C`), 90 % full or more (`BUTLER_DISK_FULL_PCT`), a disk leaving `DISK_OK` or gaining errors, a parity check starting or finishing, and a container crashing, stuck restarting, unhealthy or coming back. Each problem is reported once until it clears.
 
+## Her opinions
+
+Her favorites and hot takes are in `/mnt/user/appdata/asa-local-ai/data/persona.txt`, created the first time she starts. One per line, what brings it up and then what she thinks:
+
+```text
+favorite game, best game ever: disco elysium
+pineapple pizza: a crime
+```
+
+All the words of a topic have to be in the message; separate different ways of bringing it up with commas. Save the file and it applies to her next reply, no restart needed. Delete a line and she makes up her own mind.

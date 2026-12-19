@@ -37,7 +37,7 @@ const home = mkdtempSync(join(tmpdir(), "asa-reply-test-"));
 cpSync(join(root, "src"), join(home, "src"), { recursive: true });
 cpSync(join(root, "package.json"), join(home, "package.json"));
 mkdirSync(join(home, "data"));
-for (const f of ["corpus.json", "store.json", "profiles.json", "preferences.json", "persona.json"]) {
+for (const f of ["corpus.json", "store.json", "profiles.json", "preferences.json"]) {
   if (existsSync(join(root, "data", f))) cpSync(join(root, "data", f), join(home, "data", f));
 }
 symlinkSync(join(root, "node_modules"), join(home, "node_modules"), "junction");

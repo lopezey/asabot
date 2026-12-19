@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { downsample, upsample, rms } from "./audio.ts";
 import { health, transcribe, synthesize, generate, chatReply, warmModel, describeImage, chatTimeoutMs, promptBudget, model as activeModel, setActiveModel, listInstalledModels, type Message } from "./local.ts";
 import { shouldReply, cleanSpeech, cleanChatReply, stripBotMention, silenceMs, settleMs,
-  addressedToBot, followsUpBot, otherTags, pickOpenQuestion, stripLeadingAddress, asksToNameSomeone, turnNote, weirdMood, weirdMessage, bodyQuestion, weirdComeback, casualAngle, soundsRepeated, seriousMessage, asksHerTaste, asksAboutChat, emptyComeback, peopleFacts, inventedReason, isOnlyName, guessesGender, dropAskerName, THEY_PROMPT, nameOnly, moreComing, type PersonFacts, joinReactionChance, parseReactionChoice, botMayReply, splitIntoBursts, typingDelayMs, shouldChimeIn, isSkip,
+  addressedToBot, followsUpBot, otherTags, pickOpenQuestion, stripLeadingAddress, asksToNameSomeone, turnNote, weirdMood, weirdMessage, bodyQuestion, weirdComeback, casualAngle, soundsRepeated, seriousMessage, asksHerTaste, asksAboutChat, emptyComeback, peopleFacts, inventedReason, isOnlyName, guessesGender, dropAskerName, fixThey, strayScript, THEY_PROMPT, nameOnly, moreComing, type PersonFacts, joinReactionChance, parseReactionChoice, botMayReply, splitIntoBursts, typingDelayMs, shouldChimeIn, isSkip,
   spokenText, systemPrompt, textSystemPrompt, silverContext, helpText, type Mode, type Utterance } from "./policy.ts";
 import { audioReady, watchConnection } from "./connection.ts";
 import { AmphionCall } from "./amphion/call.ts";
@@ -25,6 +25,7 @@ import { needsWebSearch, webSearch, formatSearchContext, fetchImageAsBase64,
   isImageAttachment, isAudioAttachment, wantsVoiceNoteReply, pcm24kToWav,
   decodeAudioUrlTo16kPcm } from "./media.ts";
 import { computeWrapped, formatWrapped, monthPeriod, yearPeriod, dueRecaps, loadWrappedState, saveWrappedState, type Period, type Award } from "./wrapped.ts";
+import { persona, opinionsPrompt, favoriteAsked, readsFromFile } from "./persona.ts";
 import { profiles, profileBuildPrompt, parseProfileAnswer, sanitizeNotes, profilesPromptSection, pickCallback, dueForRefresh } from "./profiles.ts";
 import { reactionLog, scanChannelReactions, type ReactableMessage } from "./reactlog.ts";
 import { pickRound, scoreRound, loadScores, saveScores, leaderboard } from "./whosaid.ts";
@@ -879,6 +880,7 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       if(group)refreshPreferences();
       const style=(group?(group.prompt()||store.stylePromptSection("text",false)):"")+store.emojiPromptHint();
       const allowVisual=!chimeIn&&!fromBot&&asksForVisual(said);
+      const opinions=fromBot?[]:persona.about(said+" "+(bareReplying?.said||""));
       const afterHers=!!conversation.at(-1)?.own; // they're answering what she just said
       // In the server: the people in this conversation. In DMs: only the person she's talking to.
       const profileIds=msg.inGuild()?[...(fromBot?[]:[msg.author.id]),...msg.mentions.users.keys(),...others.map(l=>l.authorId).reverse()]:[msg.author.id];
@@ -894,7 +896,7 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
           weirdMood(said+" "+(bareReplying?.said||""),recentOwn))+
         (isTestRun?"":store.memoryPromptSection(name))+known+(naming?peopleFacts(people):"")+examples.section+
         formatSearchContext(searchResults)+serverInfo+catchupContext+style+(group?preferences.prompt():"")+silverContext(said,replyingTo?.said)+
-        (history.length?CONVERSATION_NOTE:"")+
+        (history.length?CONVERSATION_NOTE:"")+opinionsPrompt(opinions)+
         (chimeIn?"":turnNote({speaker,said,replyingTo,taggedIn:!!bareReplying,afterHers,chat:conversation},name));
       // Everyday banter gets a random way of responding; real questions and lookups are left alone.
       const banter=!chimeIn&&!allowVisual&&!visionImg&&!serverInfo&&!searchResults.length&&!catchupContext&&!bareReplying&&
@@ -947,7 +949,7 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       // Weird messages get the group's own lines on purpose, so there only her earlier replies count.
       // What someone said is also the right answer when they ask about it, or a reason to pick them.
       const shownLines=asksAboutChat(said)?[]:weirdMessage(said)||naming?earlierLines:[...earlierLines,...examples.lines,...contextLines];
-      const repeats=(text:string)=>allLinesCopied(text,shownLines)||reusedWords(text,overused,said).length>0||emptyComeback(text)||((banter||weirdMessage(said)||chimeIn)&&!seriousMessage(said)&&!asksHerTaste(said)&&soundsRepeated(text,recentOwn)); // facts, sympathy and her favorites may repeat
+      const repeats=(text:string)=>allLinesCopied(text,shownLines)||reusedWords(text,overused,said).length>0||emptyComeback(text)||strayScript(text,said)||readsFromFile(text,opinions)||((banter||weirdMessage(said)||chimeIn)&&!seriousMessage(said)&&!asksHerTaste(said)&&soundsRepeated(text,recentOwn)); // facts, sympathy and her favorites may repeat
       // Compare only casual drafts. Never shorten or replace a substantive answer for style.
       const compare=group && !allowVisual && !visionImg && !searchResults.length && !catchupContext &&
         banter && casualTurn(said,out) ? group : undefined;
@@ -958,7 +960,8 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
         const feedback=repeated?"Write a fresh reply without copying previous messages."+(avoid.length?" Avoid these words this time. "+avoid.join(", "):""):
           "Rephrase your last draft in this group's everyday wording. Keep its meaning, subject and facts. Answer in one natural line. Return only the new message.";
         const retryMessages:Message[]=repeated?
-          prompt(baseSys+"\n"+feedback+(banter?casualAngle(said,Math.random(),toHer):"")):
+          // Shown her opinion again she'd read it out again, so that retry goes without it.
+          prompt((readsFromFile(out,opinions)?baseSys.replace(opinionsPrompt(opinions),""):baseSys)+"\n"+feedback+(banter?casualAngle(said,Math.random(),toHer):"")):
           [...prompt(replySys),{role:"assistant",content:out},{role:"user",content:feedback}];
         const retry=await chatReply(retryMessages,within(repeated?chatTimeoutMs:15000)).catch(()=>"");
         const retryText=cleanChatReply(extractEmbeddedImagine(retry)?.cleanReply??retry);
@@ -972,7 +975,7 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       const neutral=async(text:string)=>{
         if(!msg.inGuild()||chimeIn||!guessesGender(text,heard)||!(naming||asksAboutChat(said)||chatNames.slice(1).some(n=>text.toLowerCase().includes(n.toLowerCase()))))return text;
         const they=cleanChatReply(await chatReply([{role:"system",content:THEY_PROMPT},{role:"user",content:text}],within(30_000),false,0).catch(()=>""));
-        return they&&!guessesGender(they,heard)&&they.length<text.length*1.5+10?they:text;
+        return they&&!guessesGender(they,heard)&&they.length<text.length*1.5+10?fixThey(they):text;
       };
       out=await neutral(out);
       // Picking a friend is where she made things up, so that answer gets checked against what's
@@ -1047,6 +1050,7 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
         }
       }
 
+      if(!isTestRun&&!fromBot&&!opinions.length&&favoriteAsked(said))persona.decide(said,out);
       if(!isTestRun&&!fromBot)void maybeExtractMemoryFact(speaker,said);
     }catch(err){
       if(stop?.aborted&&!batch?.sent)return;
@@ -1469,7 +1473,7 @@ async function telegramReply(m:TelegramIncoming):Promise<TelegramReply>{
     const examples=learnStyle?corpus.examplesFor(said):{section:"",lines:[] as string[]};
     const group=learnStyle?corpus.styleModel():undefined;
     const style=(group?(group.prompt()||store.stylePromptSection("text",false)):"")+store.emojiPromptHint();
-    let sys=textSystemPrompt(name,false,said,weirdMood(said,recentOwn))+store.memoryPromptSection(name)+await knownPeopleSection([m.discordUserId],m.discordUserId)+examples.section+formatSearchContext(searchResults)+serverInfo+style+TELEGRAM_NOTE;
+    let sys=textSystemPrompt(name,false,said,weirdMood(said,recentOwn))+store.memoryPromptSection(name)+await knownPeopleSection([m.discordUserId],m.discordUserId)+examples.section+formatSearchContext(searchResults)+serverInfo+style+opinionsPrompt(persona.about(said))+TELEGRAM_NOTE;
     let raw=await chatReply([{role:"system",content:sys},...thread,liveTurn],AbortSignal.timeout(chatTimeoutMs));
     const searchReq=raw.match(/^\s*\[\[\s*SEARCH\s*:\s*([^\]]+?)\s*\]\]\s*$/i);
     if(searchReq&&process.env.WEB_SEARCH!=="false"){

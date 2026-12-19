@@ -347,6 +347,15 @@ export function guessesGender(reply:string, context:string):boolean{
 }
 /** Asks for the same line with "they": rewriting keeps the joke, where a new try usually lost it. */
 export const THEY_PROMPT="Change he, she, him, her, his and hers in this line to they, them and their, and fix the verbs to match (she's -> they're, he has -> they have). Change nothing else: same words, same casual lowercase. Reply with the line only.";
+/** "she's got" comes back as "they're got" now and then. */
+export function fixThey(text:string):string{
+  return text.replace(/\bthey['’]re (got|been|had|gone|done|made|said|never been)\b/gi,"they've $1");
+}
+/** Her model is Chinese and sometimes drops a character into an English line ("ever try剪ing it"). */
+export function strayScript(reply:string, context:string):boolean{
+  const foreign=/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/;
+  return foreign.test(reply)&&!foreign.test(context);
+}
 /** "kev dizzy has the fire trick": she sometimes starts with who asked, then gives her pick. */
 export function dropAskerName(reply:string, asker:string, others:string[]):string{
   const plain=(t:string)=>t.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
