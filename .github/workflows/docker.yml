@@ -22,7 +22,8 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: ./discord-local-ai
-          push: true
+          # Docker's own format: Unraid's update check doesn't ask for the OCI one and shows "not available".
+          outputs: type=image,push=true,oci-mediatypes=false
           # Otherwise GitHub lists the build record as an "unknown/unknown" platform.
           provenance: false
           tags: ghcr.io/${{ github.repository_owner }}/asa-local-ai:latest
@@ -31,7 +32,8 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: ./discord-local-ai
-          push: true
+          # Docker's own format: Unraid's update check doesn't ask for the OCI one and shows "not available".
+          outputs: type=image,push=true,oci-mediatypes=false
           # Otherwise GitHub lists the build record as an "unknown/unknown" platform.
           provenance: false
           build-args: CPU_ONLY=true
