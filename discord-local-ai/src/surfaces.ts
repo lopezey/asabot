@@ -6,7 +6,7 @@
  */
 import { generate, type Message } from "./local.ts";
 import {
-  systemPrompt, silverContext, textSystemPrompt, weirdMood, weirdMessage, bodyQuestion, weirdComeback, turnNote,
+  systemPrompt, silverContext, textSystemPrompt, weirdMood, weirdMessage, readyComeback, turnNote,
   casualAngle, seriousMessage, soundsRepeated, asksHerTaste, asksAboutChat, asksToNameSomeone, cannedOrEcho,
   emptyComeback, strayScript, recitesInstructions, disagreesWithHer, dodgesRequest, aboutTheLost, someoneDied, withoutTheLost,
   unnamedThing, opinionOnNew, lineNaming, haventSeen, whichOne, dropCanned, saysOwnName, cleanChatReply, isSkip
@@ -93,7 +93,7 @@ export function voiceSystem(t: Turn, middle = "", fixed = ""): string {
 /** Answers that don't need the model. Rating friends' bodies gets one of the group's lines, never a name. Spoken, so no emoji. */
 export function voiceCanned(t: Turn): string | null {
   if (t.ready) return t.ready;
-  return bodyQuestion(t.said) ? weirdComeback(t.recent).replace(/[\p{Extended_Pictographic}\uFE0F]/gu, "").trim() : asksWhich(t);
+  return readyComeback(t.said, t.recent).replace(/[\p{Extended_Pictographic}\uFE0F]/gu, "").trim() || asksWhich(t);
 }
 
 /**
@@ -153,7 +153,8 @@ export function telegramSystem(t: Turn, middle = "", fixed = ""): string {
  * returns cleaned text.
  */
 export async function telegramAnswer(t: Turn, system: string, ask: (system: string, heat?: number) => Promise<string>): Promise<string> {
-  if (bodyQuestion(t.said)) return weirdComeback(t.recent);
+  const ready = readyComeback(t.said, t.recent);
+  if (ready) return ready;
   const which = asksWhich(t);
   if (which) return which;
   const told = textSystemPrompt(t.name, false, t.said, "") + TELEGRAM_NOTE;

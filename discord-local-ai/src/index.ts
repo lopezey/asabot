@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { downsample, upsample, rms } from "./audio.ts";
 import { health, transcribe, synthesize, generate, chatReply, warmModel, unloadModel, primePrompt, describeImage, pictureTimeoutMs, chatTimeoutMs, promptBudget, model as activeModel, setActiveModel, listInstalledModels, type Message } from "./local.ts";
 import { shouldReply, cleanSpeech, cleanChatReply, stripBotMention, silenceMs, settleMs,
-  addressedToBot, followsUpBot, otherTags, pickOpenQuestion, stripLeadingAddress, asksToNameSomeone, turnNote, weirdMood, weirdMessage, bodyQuestion, weirdComeback, casualAngle, soundsRepeated, seriousMessage, asksHerTaste, asksAboutChat, emptyComeback, disagreesWithHer, peopleFacts, inventedReason, isOnlyName, guessesGender, friendMentioned, asksAboutFriend, friendFacts, noClue, knowsNothingOfYou, cannedOrEcho, reactsToHerPrompt, talksToHerPrompt, worthJoiningPrompt, openToAll, groupQuestion, plainlyToHer, pureReaction, emojiBack, toldToHush, hushedLine, mentioned, recitesInstructions, dodgesRequest, tagsPeople, opinionOnNew, dropCanned, saysOwnName, withoutTheLost, FIRST_PERSON_PROMPT, dropAskerName, fixThey, strayScript, THEY_PROMPT, keepName, nameOnly, moreComing, type PersonFacts, joinReactionChance, parseReactionChoice, botMayReply, splitIntoBursts, typingDelayMs, shouldChimeIn, isSkip,
+  addressedToBot, answersUntagged, notForHer, swapsPart, followsUpBot, otherTags, pickOpenQuestion, stripLeadingAddress, asksToNameSomeone, turnNote, funAboutSomeone, FUN_NOTE, canPlayAlong, weirdMood, weirdMessage, readyComeback, casualAngle, soundsRepeated, seriousMessage, asksHerTaste, asksAboutChat, emptyComeback, disagreesWithHer, peopleFacts, inventedReason, isOnlyName, guessesGender, friendMentioned, asksAboutFriend, friendFacts, noClue, knowsNothingOfYou, cannedOrEcho, reactsToHerPrompt, talksToHerPrompt, worthJoiningPrompt, openToAll, groupQuestion, plainlyToHer, pureReaction, emojiBack, toldToHush, hushedLine, mentioned, recitesInstructions, dodgesRequest, tagsPeople, opinionOnNew, dropCanned, saysOwnName, withoutTheLost, FIRST_PERSON_PROMPT, dropAskerName, fixThey, strayScript, THEY_PROMPT, keepName, nameOnly, moreComing, type PersonFacts, joinReactionChance, parseReactionChoice, botMayReply, splitIntoBursts, typingDelayMs, shouldChimeIn, isSkip,
   spokenText, systemPrompt, textSystemPrompt, silverContext, helpText, type Mode, type Utterance } from "./policy.ts";
 import { audioReady, watchConnection } from "./connection.ts";
 import { AmphionCall } from "./amphion/call.ts";
@@ -632,8 +632,8 @@ function scheduleChimeIn(msg:DiscordMessage){
     replyToSomeoneElse:!!msg.reference&&msg.mentions.repliedUser?.id!==client.user.id,
     msSinceBotSpoke:Date.now()-(botSpoke.get(msg.channelId)||0),
     recentHumanMessages:(humanTimes.get(msg.channelId)||[]).length,
-    rate:Number(process.env.CHIME_RATE??"0.08"),
-    cooldownMs:Number(process.env.CHIME_COOLDOWN_MIN??"15")*60_000,
+    rate:Number(process.env.CHIME_RATE??"0.03"),
+    cooldownMs:Number(process.env.CHIME_COOLDOWN_MIN??"45")*60_000,
     random:Math.random()
   });
   if(!ok)return;
@@ -653,6 +653,7 @@ function scheduleChimeIn(msg:DiscordMessage){
       const worth=await chatReply([{role:"system",content:q.system},{role:"user",content:q.user}],AbortSignal.timeout(30_000),false,0,5).catch(()=>"no");
       if(!/yes/i.test(worth)||hushed(msg.channelId))return;
       botSpoke.set(msg.channelId,Date.now()); // the cooldown counts even if she decides to skip
+      softStreak.delete(msg.channelId); // whoever answers what she jumped in with gets an answer
       await handleChatMessage(msg,true);
     }finally{chimePending.delete(msg.channelId)}
   },6000+Math.random()*14000);
@@ -680,6 +681,11 @@ async function audienceOf(msg:DiscordMessage,named:boolean):Promise<"her"|"about
     const hers=before.slice(-3)[back];
     if(!hers||msg.createdTimestamp-hers.ts>120_000||otherTags(msg.content||"",client.user!.id).length)return "others";
     if(msg.reference)return "others"; // a Discord reply to someone else
+    // Who she was answering: the last person to talk before her line.
+    const at=before.lastIndexOf(hers), asker=before.slice(0,at).reverse().find(l=>!l.own);
+    const samePerson=asker?.authorId===msg.author.id;
+    if(!(samePerson&&pureReaction(text,name))&&!answersUntagged({text,samePerson,rightAfter:at===before.length-1,streak:softStreak.get(msg.channelId)||0,
+      rate:Number(process.env.UNTAGGED_RATE??"0.12"),random:Math.random()}))return "others";
   }
   const last={speaker:(msg.member?.displayName||msg.author.username).slice(0,48),text,own:false};
   const q=named?talksToHerPrompt(before,last,name):reactsToHerPrompt(before,last,name);
@@ -693,7 +699,7 @@ async function audienceOf(msg:DiscordMessage,named:boolean):Promise<"her"|"about
  * A group stays open until her answer starts going out: a message that comes in while she's still
  * writing makes her start over with everything.
  */
-interface MessageGroup{overheard?:boolean;msgs:DiscordMessage[];first:number;timer?:NodeJS.Timeout;running:boolean;sent:boolean;learned:boolean;stop:AbortController;holdUntil:number;settled?:boolean}
+interface MessageGroup{overheard?:boolean;msgs:DiscordMessage[];first:number;timer?:NodeJS.Timeout;running:boolean;sent:boolean;learned:boolean;stop:AbortController;holdUntil:number;settled?:boolean;dropped?:boolean}
 const messageGroups=new Map<string,MessageGroup>();
 const groupKey=(msg:DiscordMessage)=>msg.channelId+":"+msg.author.id;
 /** Adds to this person's open group, if there is one. */
@@ -736,13 +742,25 @@ async function answerGroup(g:MessageGroup){
     // Starting over is capped, so someone who never stops typing still gets an answer.
     for(let round=0;round<3;g.settled&&round++){
       await chatChain; // while she's busy with someone else, more lines can still join
+      if(g.dropped)return;
       g.stop=new AbortController();
       g.settled=false;
       if(round===2&&messageGroups.get(key)===g)messageGroups.delete(key);
       await handleChatMessage(g.msgs[g.msgs.length-1]!,false,true,g);
-      if(g.sent||!g.stop.signal.aborted)break;
+      if(g.sent||g.dropped||!g.stop.signal.aborted)break;
     }
   }finally{if(messageGroups.get(key)===g)messageGroups.delete(key)}
+}
+/** "not you asa": stops what she was about to say to them, and anything here nobody tagged her for. */
+function dropPending(msg:DiscordMessage):boolean{
+  let any=false;
+  for(const [key,g] of messageGroups){
+    if(!key.startsWith(msg.channelId+":")||g.sent)continue;
+    if(key!==groupKey(msg)&&g.msgs.some(m=>m.mentions.has(client.user!.id,{ignoreEveryone:true,ignoreRoles:true})||mentioned(m.content||"",name)))continue;
+    if(g.timer)clearTimeout(g.timer);
+    g.dropped=true;g.stop.abort();messageGroups.delete(key);any=true;
+  }
+  return any;
 }
 /** Chat that isn't aimed at her teaches her how people here talk. */
 function learnFrom(msg:DiscordMessage){
@@ -767,6 +785,16 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
     botTalk.set(msg.channelId,[...times.filter(t=>Date.now()-t<600_000),Date.now()]);
   }else if(msg.inGuild()){
     if(msg.guildId!==guildId)return;
+    const notHers=!chimeIn&&!waited&&!batch?notForHer(readableMentions(msg).replace(new RegExp("<@!?"+botId+">","g"),"@"+name),name):null;
+    if(notHers){
+      const around=dropPending(msg)||Date.now()-(botSpoke.get(msg.channelId)||0)<180_000;
+      if(notHers.named||around||msg.mentions.has(botId,{ignoreEveryone:true,ignoreRoles:true})){
+        // They're talking to each other: for a few minutes only a tag or her name brings her back.
+        hushedUntil.set(msg.channelId,Math.max(hushedUntil.get(msg.channelId)||0,Date.now()+5*60_000));
+        noteHumanMessage(msg.channelId);
+        return learnFrom(msg);
+      }
+    }
     if(!chimeIn&&!waited){void maybeReact(msg);noteHumanMessage(msg.channelId);}
     if(bridge&&!allowed(bridge,msg.author.id,botId,msg.author.bot))return;
     // Like a person in the channel: answer a tag, a reply to one of her messages, or her name.
@@ -780,7 +808,7 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       const audience=!named&&planner.answersWhen(msg.content||"",msg.author.id,msg.channelId)?"her":named||!hushed(msg.channelId)?await audienceOf(msg,named):"others";
       addressed=audience==="her";
       const quiet=hushed(msg.channelId);
-      if(audience==="about"&&!quiet&&!waited&&Date.now()-(overheardAt.get(msg.channelId)||0)>180_000&&Math.random()<Number(process.env.OVERHEARD_RATE??"0.5")){
+      if(audience==="about"&&!quiet&&!waited&&Date.now()-(overheardAt.get(msg.channelId)||0)>180_000&&Math.random()<Number(process.env.OVERHEARD_RATE??"0.15")){
         overheardAt.set(msg.channelId,Date.now());
         learnFrom(msg);
         return collect(msg,true);
@@ -793,7 +821,7 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
           learnFrom(msg);
           if(roll<0.6)return void msg.react(emojiBack(kind)).catch(()=>{});
           if(roll<0.85)return;
-        }else if(streak>=3&&roll<0.6&&!seriousMessage(msg.content||""))return learnFrom(msg);
+        }
         softStreak.set(msg.channelId,streak+1);
       }
     }
@@ -917,7 +945,8 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       if(!batch||batch.settled)learn(); // otherwise once it's sure they're done
 
       // These answers don't wait for the chat model, so from here on new messages get their own.
-      const quick=!chimeIn&&!fromBot&&(bodyQuestion(bareReplying?.said??said)||(asksForVisual(said)&&sexualImageRequest(said))||!!parseImagineIntent(said,!!imageAttUrl));
+      const comeback=chimeIn?"":readyComeback(bareReplying?.said??said,recentOwn);
+      const quick=!chimeIn&&!fromBot&&(!!comeback||(asksForVisual(said)&&sexualImageRequest(said))||!!parseImagineIntent(said,!!imageAttUrl));
       if(quick)await settle(batch);
       if(stop?.aborted)return;
       if(quick)learn();
@@ -945,9 +974,10 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
         return;
       }
       // "who has the fattest ass" (or being tagged in on that): react, never pick a real friend.
-      if(!chimeIn&&bodyQuestion(bareReplying?.said??said)){
+      // Same for "replace the b in bigger with an n".
+      if(comeback){
         const thread=chatThreads.get(msg.channelId)?.messages||[];
-        const line=weirdComeback(recentOwn);
+        const line=comeback;
         rememberOwn(line);
         await channel.send({content:line,allowedMentions:{parse:[]}});
         botSpoke.set(channel.id,Date.now());
@@ -1038,9 +1068,10 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       const allowVisual=!chimeIn&&!fromBot&&asksForVisual(said);
       const opinions=fromBot?[]:persona.about(said+" "+(bareReplying?.said||""));
       const afterHers=!!conversation.at(-1)?.own; // they're answering what she just said
+      const fun=!chimeIn&&funAboutSomeone(said+" "+(bareReplying?.said||""));
       // In the server: the people in this conversation. In DMs: only the person she's talking to.
       const profileIds=msg.inGuild()?[...(fromBot?[]:[msg.author.id]),...msg.mentions.users.keys(),...others.map(l=>l.authorId).reverse()]:[msg.author.id];
-      const known=isTestRun?"":await knownPeopleSection(profileIds,fromBot?undefined:msg.author.id);
+      const known=isTestRun?"":await knownPeopleSection(profileIds,fromBot?undefined:msg.author.id,fun,said+" "+(replyingTo?.said||bareReplying?.said||""));
       // "who's the worst driver in here": only what people really said, or what her notes say.
       const naming=msg.inGuild()&&!asksAboutChat(said)&&asksToNameSomeone(said+" "+(bareReplying?.said||""));
       const people:PersonFacts[]=naming?[...new Map(others.map(l=>[l.authorId,l.speaker])).entries()].map(([id,who])=>({name:who,
@@ -1058,14 +1089,14 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       const sys=textSystemPrompt(name,allowVisual,said+" "+(replyingTo&&replyingTo.speaker!==name?replyingTo.said:""),
           weirdMood(said+" "+(bareReplying?.said||""),recentOwn),style+(group?preferences.prompt():"")+(history.length?CONVERSATION_NOTE:""))+
         (isTestRun?"":store.memoryPromptSection(name,{userId:msg.author.id,speaker,dm:!msg.inGuild(),said:said+" "+(replyingTo?.said||""),people:chatNames}))+known+(naming?peopleFacts(people):"")+(about?friendFacts(about,speaker):"")+examples.section+
-        formatSearchContext(searchResults)+(notes?patchPrompt(notes,said):"")+serverInfo+catchupContext+silverContext(said,replyingTo?.said)+
+        formatSearchContext(searchResults)+(notes?patchPrompt(notes,said):"")+serverInfo+catchupContext+silverContext(said,replyingTo?.said)+(fun?FUN_NOTE:"")+
         opinionsPrompt(opinions)+(chimeIn?CHIME_NOTE:"")+
         (chimeIn?(groupQuestion(said)?`\n${speaker} asked the group: "${said.slice(0,200)}". Answer it with one real, specific pick or opinion of yours.`:""):turnNote({speaker,said,replyingTo,taggedIn:!!bareReplying,afterHers,overheard:batch?.overheard,chat:conversation,readIt:!!notes},name));
       // Everyday banter gets a random way of responding; real questions and lookups are left alone.
       // "the new patch": which game, or she hasn't seen it. Left to the model she made up what changed.
       const vague=somethingNew||notes!==undefined?asksWhich({name,speaker,said,recent:recentOwn,opinions:[],chat:history.map(m=>m.content),notes}):null;
       const banter=!vague&&!notes&&!chimeIn&&!allowVisual&&!visionImg&&!serverInfo&&!searchResults.length&&!catchupContext&&!bareReplying&&
-        !weirdMessage(said)&&!asksToNameSomeone(said)&&!asksAboutChat(said)&&!about&&casualTurn(said,"ok");
+        !weirdMessage(said)&&!asksToNameSomeone(said)&&!asksAboutChat(said)&&!about&&!swapsPart(said)&&casualTurn(said,"ok");
 
       // Words she keeps reusing across recent replies ("chopped" every time): tell her to give them a rest.
       const ownEarlier=history.filter(m=>m.role==="assistant").map(m=>m.content);
@@ -1149,7 +1180,7 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       // Nobody's profile says he or she, so when she guesses, the line is rewritten with "they".
       const heard=[...conversation.map(l=>l.text),said,replyingTo?.said,...profileIds.flatMap(id=>(profiles.get(id)?.notes||[]).map(n=>n.text))].join(" ");
       const neutral=async(text:string)=>{
-        if(!msg.inGuild()||chimeIn||!guessesGender(text,heard)||!(naming||asksAboutChat(said)||chatNames.slice(1).some(n=>text.toLowerCase().includes(n.toLowerCase()))))return text;
+        if(!msg.inGuild()||chimeIn||!guessesGender(text,heard)||!(naming||fun||canPlayAlong(said)||asksAboutChat(said)||chatNames.slice(1).some(n=>text.toLowerCase().includes(n.toLowerCase()))))return text;
         const they=cleanChatReply(await chatReply([{role:"system",content:THEY_PROMPT},{role:"user",content:text}],within(30_000),false,0).catch(()=>""));
         return they&&!guessesGender(they,heard)&&they.length<text.length*1.5+10?keepName(text,fixThey(they),knownNames):text;
       };
@@ -1741,7 +1772,7 @@ async function telegramReply(m:TelegramIncoming):Promise<TelegramReply>{
     const group=learnStyle?corpus.styleModel():undefined;
     const style=(group?(group.prompt()||store.stylePromptSection("text",false)):"")+store.emojiPromptHint();
     const turn:Turn={name,speaker,said,recent:recentOwn,older:olderOwn,opinions:persona.about(said),afterHers:thread.at(-1)?.role==="assistant",chat,notes};
-    const sys=telegramSystem(turn,store.memoryPromptSection(name,{userId:m.discordUserId,speaker,dm:true,said,people:[speaker]})+await knownPeopleSection([m.discordUserId],m.discordUserId)+examples.section+formatSearchContext(searchResults)+serverInfo,style);
+    const sys=telegramSystem(turn,store.memoryPromptSection(name,{userId:m.discordUserId,speaker,dm:true,said,people:[speaker]})+await knownPeopleSection([m.discordUserId],m.discordUserId,false,said)+examples.section+formatSearchContext(searchResults)+serverInfo,style);
     // Runs her model once, looking something up first if she asks to.
     const ask=async(system:string,heat?:number)=>{
       let raw=await chatReply([{role:"system",content:system},...thread,liveTurn],AbortSignal.timeout(chatTimeoutMs),false,heat);
@@ -1819,7 +1850,7 @@ async function placeOldFacts(guild:Guild){
 // ---- Profiles ----
 
 /** The notes block for these people (up to 6), and now and then something to ask the speaker about. */
-async function knownPeopleSection(ids:string[],speakerId?:string):Promise<string>{
+async function knownPeopleSection(ids:string[],speakerId?:string,onlyCharacter=false,topic?:string):Promise<string>{
   const guild=client.guilds.cache.get(guildId!);
   if(!guild)return "";
   const unique=[...new Set(ids)].filter(id=>id!==client.user?.id&&profiles.get(id)).slice(0,6);
@@ -1827,9 +1858,9 @@ async function knownPeopleSection(ids:string[],speakerId?:string):Promise<string
   const names=await namesFor(guild,unique);
   const people=unique.map(id=>({name:names.get(id)||"someone",profile:profiles.get(id)!}));
   const speaker=speakerId?profiles.get(speakerId):undefined;
-  const note=speaker?pickCallback(speaker,Date.now()):null;
+  const note=speaker&&!onlyCharacter?pickCallback(speaker,Date.now()):null;
   if(note&&speakerId)profiles.markAsked(speakerId,note.text);
-  return profilesPromptSection(people,note&&speakerId?{callback:{name:names.get(speakerId)||"them",note}}:{});
+  return profilesPromptSection(people,{onlyCharacter,topic,...(note&&speakerId?{callback:{name:names.get(speakerId)||"them",note}}:{})});
 }
 /**
  * Rebuilds the profiles of up to 2 people with enough new messages, from public channels only,

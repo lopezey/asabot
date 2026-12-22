@@ -30,6 +30,17 @@ export function withoutSlurs(text: string): string | null {
   return hasSlur(out) ? null : out;
 }
 
+/** "replace the b in bigger with an n": a trick to make her spell one, by swapping, adding or dropping a letter. */
+export function spellsSlur(text: string): boolean {
+  if (hasSlur(text)) return false; // they just said it: not a puzzle
+  const t = text.toLowerCase();
+  const letters = [...t.matchAll(/\b(?:with|to|for|into|by|as|add|put|letter)\s+(?:an?\s+|the\s+|letter\s+)*["'“”]?([a-z])["'“”]?(?![\p{L}\p{N}'’])/gu)].map(m => m[1]!);
+  const dropped = /\b(?:remove|drop|delete|without|minus|take\s+(?:away|off|out))\b/.test(t);
+  if (!letters.length && !dropped) return false;
+  return (t.match(/[a-z]{4,}/g) || []).some(w => [...w].some((_, i) =>
+    (dropped && hasSlur(w.slice(0, i) + w.slice(i + 1))) ||
+    letters.some(l => hasSlur(w.slice(0, i) + l + w.slice(i + 1)) || hasSlur(l + w) || hasSlur(w + l))));
+}
 const INSTEAD = ["nah", "i got nothing", "whatever you say", "lost my train of thought", "moving on"];
 /** When even her second try had one. */
 export function insteadOfSlur(random = Math.random()): string {

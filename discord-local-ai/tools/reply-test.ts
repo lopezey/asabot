@@ -18,7 +18,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { setTimeout as wait } from "node:timers/promises";
 import { ChannelType, Client, Collection, Events } from "discord.js";
 import { hasSlur } from "../src/slurs.ts";
-import { PEOPLE, scenarios, type Scenario } from "./reply-scenarios.ts";
+import { NOTES, PEOPLE, scenarios, type Scenario } from "./reply-scenarios.ts";
 
 const arg = (name: string) => {
   const i = process.argv.indexOf("--" + name);
@@ -46,12 +46,17 @@ symlinkSync(join(root, "node_modules"), join(home, "node_modules"), "junction");
 const GUILD = "900000000000000001", ASA = "900000000000000002", GROK = "900000000000000003";
 Object.assign(process.env, {
   DISCORD_TOKEN: "reply-test-" + process.pid, DISCORD_GUILD_ID: GUILD, MESSAGE_CONTENT_INTENT: "true", VOICE_BACKEND: "local",
-  CHIME_RATE: "0", REACTION_RATE: "0", REACTION_JOIN_RATE: "0", TELEGRAM_BOT_TOKEN: "", WRAPPED_CHANNEL_ID: "", CHAT_TIMEOUT_MS: "600000",
+  CHIME_RATE: "0", OVERHEARD_RATE: "0.5", UNTAGGED_RATE: "0", REACTION_RATE: "0", REACTION_JOIN_RATE: "0", TELEGRAM_BOT_TOKEN: "", WRAPPED_CHANNEL_ID: "", CHAT_TIMEOUT_MS: "600000",
   ...(arg("model") ? { OLLAMA_MODEL: arg("model") } : {})
 });
 const model = process.env.OLLAMA_MODEL || "(default)";
 
 const ids = new Map<string, string>([["asa", ASA], ["Asa", ASA], ["Grok", GROK], ...PEOPLE.map((p, i) => [p, String(910000000000000000n + BigInt(i))] as [string, string])]);
+{ // Notes about the made-up people, next to the real ones.
+  const file = join(home, "data", "profiles.json"), saved = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+  const about = Object.entries(NOTES).map(([who, notes]) => ({ userId: ids.get(who)!, notes: notes.map(n => ({ ...n, ts: Date.now() })), readUpTo: Date.now(), updatedAt: Date.now() }));
+  writeFileSync(file, JSON.stringify({ ...saved, profiles: [...(saved.profiles || []), ...about] }));
+}
 const users = new Map([...ids].filter(([n]) => n !== "asa").map(([name, id]) => [id, { id, bot: id === ASA || id === GROK, username: name, globalName: name }]));
 const memberOf = (id: string) => (users.has(id) ? { id, displayName: users.get(id)!.username, user: users.get(id) } : null);
 const guild = {

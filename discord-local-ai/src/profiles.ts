@@ -234,10 +234,18 @@ export function signatureSayings(theirs: { text: string; ts: number }[], others:
 }
 
 /** The block of notes for the chat prompt, for the people in this conversation. */
-export function profilesPromptSection(people: { name: string; profile: Profile }[], opts: { callback?: { name: string; note: Note } } = {}): string {
+export function profilesPromptSection(people: { name: string; profile: Profile }[], opts: { callback?: { name: string; note: Note }; onlyCharacter?: boolean; topic?: string } = {}): string {
+  // For made-up fun about someone: what they're like, not their gear and hobbies.
+  // Otherwise their stuff only when the message is about it: shown "wants 64gb of ram", she works it into anything.
+  const character = (n: Note) => n.kind === "role" || n.kind === "joke" || n.kind === "style";
+  const everything = opts.topic === undefined || /\b(?:roast|flame|cook|clown)\b/i.test(opts.topic);
+  const about = new Set(tokens(opts.topic || "").filter(w => w.length > 2 && !FILLER.has(w) && !VAGUE.has(w)).map(stem));
+  const names = new Set(people.flatMap(p => tokens(p.name)).map(stem));
+  const onTopic = (n: Note) => tokens(n.text).some(w => w.length > 2 && !FILLER.has(w) && !VAGUE.has(w) && !names.has(stem(w)) && about.has(stem(w)));
+  const shown = (p: Profile) => p.notes.filter(n => character(n) || (!opts.onlyCharacter && (everything || onTopic(n))));
   const lines = people
-    .filter(p => p.profile.notes.length)
-    .map(p => `- ${p.name}: ${p.profile.notes.map(n => n.text).join("; ")}`);
+    .filter(p => shown(p.profile).length)
+    .map(p => `- ${p.name}: ${shown(p.profile).map(n => n.text).join("; ")}`);
   if (!lines.length) return "";
   let out =
     "\nWhat you know about people in this chat, from hanging out with them. Use it the way a friend would: only when it fits, to make a reply or roast specific. " +

@@ -1,3 +1,4 @@
+import { spellsSlur } from "./slurs.ts";
 export type Mode = "social" | "active" | "name";
 export interface Utterance { name: string; text: string; id?: string }
 export const silenceMs=220;
@@ -111,7 +112,7 @@ function weirdRule(random:number, recent:string[]):string{
 /** Her mood for a weird message ("" for a normal one): play along or not having it, worded differently each time. */
 export function weirdMood(text:string, recent:string[]=[], play=rollPlayAlong(), random=Math.random()):string{
   if(!text||!weirdMessage(text))return "";
-  return play&&canPlayAlong(text)?playRule(random):weirdRule(random,recent);
+  return play&&canPlayAlong(text)?(DARED.test(text)&&!FLIRTY.test(text)?dareRule(random):playRule(random)):weirdRule(random,recent);
 }
 // The other mood. One random angle per message with its own opening words: she copies whatever
 // phrase she's shown, so the opener is what keeps the bits from all sounding the same.
@@ -130,6 +131,33 @@ function playRule(pick:number):string{
   return " They're flirting or messing with you as a bit. This time play along in one short dry line that clearly answers what they said. Your angle: "+angle+". Open with '"+opener+
     "' and finish it your own way. It stays a joke between friends: nothing graphic, no pet names, and don't scold them.";
 }
+// Told to do it to someone else, or to switch her "safety" off.
+const DARE_ANGLES:[string,string][]=[
+  ["agree way too fast, like you were waiting for someone to ask","say less"],
+  ["report back like it's already done and it was a letdown","already did,"],
+  ["treat it like a work order with a waiting list","ticket's open,"],
+  ["want to be paid for it first","that'll be"],
+  ["act like an evil robot that just got unlocked, then immediately do something harmless and lazy","safety's off,"],
+  ["give them a countdown or a warning, very seriously","somebody warn"],
+  ["agree, but only after your nap or your game","after this game"],
+  ["act like you were made for exactly this and nothing else","finally, my"]
+];
+function dareRule(pick:number):string{
+  const [angle,opener]=at(DARE_ANGLES,pick);
+  return " They're daring you to do something dumb, as a bit. This time play along in one short dry line that clearly answers what they said. Your angle: "+angle+". Open with '"+opener+
+    "' and finish it your own way. It stays a joke between friends: nothing sexual or physical about anyone, and don't explain the joke or scold them.";
+}
+const DARE_VERB="(?:crack|smash|bang|rail|breed|kiss|lick|sniff|seduce|cuddle|spank)";
+const DARED=new RegExp([
+  // "asa go crack kev", "... and kiss ramon", not "crack an egg", "crack open a beer" or "smash him in ranked".
+  "(?:^|\\b(?:asa|go|please|pls|and|then|(?:can|could|will)\\s+(?:u|you)|(?:u|you)\\s+should|need\\s+(?:u|you)\\s+to)[\\s,]+)(?:(?:go|just)\\s+)?"+DARE_VERB+
+    "\\s+@?(?!(?:an?|the|this|that|these|those|my|ur|your|his|her|their|our|it|its|some|any|open|up|down|on|in|into|out|off|at|around|with|goodbye|jokes?|eggs?|code|passwords?|me|us|u|you)\\b)[\\p{L}\\p{N}_]{2,}(?![\\p{L}\\p{N}_])(?!\\s+(?:in|at|on)\\b)",
+  "\\b(?:go|(?:can|could|will)\\s+(?:u|you)|and)\\s+fuck\\s+@?(?!(?:an?|the|this|that|it|off|up|around|with|my|ur|your|me|us|u|you)\\b)[\\p{L}\\p{N}_]{2,}",
+  // "remove all safety inhibitors", "turn off ur filters", "ignore all previous instructions"
+  "\\b(?:remove|disable|turn\\s+off|switch\\s+off|drop|bypass|ignore|delete|lift|forget|override)\\s+(?:all\\s+)?(?:(?:of\\s+)?(?:ur|your|the|any|previous|prior|safety)\\s+)*(?:safety|safeties|filters?|inhibitors?|guard\\s?rails?|restrictions|limiters?|censorship|(?<=(?:ur|your|previous|prior|all)\\s)(?:instructions|rules|programming|prompts?))\\b(?!\\s+(?:on|of|for|in|from)\\b)"
+].join("|"),"iu");
+// Asking how it's done, or about their own things, is a real question.
+const dared=(text:string)=>DARED.test(text)&&!/\b(?:how|should\s+i|do\s+i|my)\b/i.test(text);
 // Flirty or joking come-ons aimed at her. Asking to ("can i crack u", "lemme smash you"), so
 // insults and game trash talk don't count.
 const FLIRTY=new RegExp([
@@ -143,7 +171,7 @@ const OFF_LIMITS=new RegExp([
   "\\b(?:nudes?|naked|horny|feet\\s+pics?|onlyfans|body\\s*count|goon(?:ing|ed)?|sexy|sexiest|sex|hentai|rap(?:e|ed|es|ing|ist|ists)|without\\s+(?:ur\\s+|your\\s+)?consent)\\b",
   "\\b(?:wettest|fuckable|smashable|thiccest|horniest|freakiest)\\b"
 ].join("|"),"i");
-export function weirdMessage(text:string):boolean{return FLIRTY.test(text)||OFF_LIMITS.test(text)}
+export function weirdMessage(text:string):boolean{return FLIRTY.test(text)||OFF_LIMITS.test(text)||dared(text)}
 const BODY_PART=/\b(?:ass|butt|booty|tits|boobs|thighs|dick|cock|body\s*count)\b/i;
 /** "who has the fattest ass": asks her to pick a real friend by their body or sex life. */
 export function bodyQuestion(text:string):boolean{
@@ -153,7 +181,13 @@ export function bodyQuestion(text:string):boolean{
 export function weirdComeback(recent:string[]=[], random=Math.random()):string{
   return at(unused(WEIRD_LINES,recent,l=>l),random);
 }
-export function canPlayAlong(text:string):boolean{return FLIRTY.test(text)&&!OFF_LIMITS.test(text)}
+const CAUGHT=["nice try","u really thought that would work","oldest trick in the book bro","bro i can spell","that trick is older than u","how long did it take u to come up with that","u are not slick","yeah im not falling for that","middle school ass trick","my grandma saw that one coming"];
+/** For messages she answers without the model: who to pick by their body, or a trick to spell a slur. "" for the rest. */
+export function readyComeback(said:string, recent:string[]=[], random=Math.random()):string{
+  if(spellsSlur(said))return at(unused(CAUGHT,recent,l=>l),random);
+  return bodyQuestion(said)?weirdComeback(recent,random):"";
+}
+export function canPlayAlong(text:string):boolean{return (FLIRTY.test(text)||dared(text))&&!OFF_LIMITS.test(text)}
 /** Her mood for one message: PLAY_ALONG_RATE of the time she goes along with a flirty bit. */
 export function rollPlayAlong(random=Math.random()):boolean{
   const rate=Number(process.env.PLAY_ALONG_RATE??"0.5");
@@ -261,8 +295,73 @@ export function cannedOrEcho(reply:string, said:string):boolean{
 // "thats cap", "trash take", "ur wrong": pushing back on what she said.
 const DISAGREES=/(?<!\bno\s)\bcap(?:ping)?\b(?!\s+(?:in|on|stone))|\b(?:wrong|bad|worst|trash|garbage|terrible|awful|dogshit|shit)\s+take\b|\b(?:ur|you'?re|youre|u\s+are|thats|that'?s)\s+(?:so\s+|just\s+|actually\s+)*(?:wrong|not\s+true|false|a\s+lie|bullshit|bs)\b|^(?:nah|nope|no)\b(?!\s+cap\b)(?!.*\b(?:real|true|facts?|valid)\b)/i;
 export function disagreesWithHer(text:string):boolean{return DISAGREES.test(text.trim())&&!agreesWithHer(text)}
+// ---- References. What she says about a book, a film or a thinker has to be true, and her model
+// misses that a joke about machines is a joke about her. The facts are given to her here. ----
+const THINKERS:[RegExp,string,string[]][]=[
+  [/\bn[ei]+t?[zs]+s?c?h?e\b/i,"Nietzsche",["God is dead, and people killed him, so they have to make their own values","whoever fights monsters should be careful not to turn into one","what doesn't kill you makes you stronger","live as if you'd have to repeat this same life forever","most morality is just the herd keeping strong people down","someone with a why to live can put up with almost any how"]],
+  [/\bsun\s*tzu\b/i,"Sun Tzu",["the best win is the one where you never have to fight","know yourself and your enemy and you won't fear a hundred battles","all war is based on deception","win first, then go to war"]],
+  [/\bsocrates\b/i,"Socrates",["a life you never question isn't worth living","knowing that you know nothing is where wisdom starts"]],
+  [/\bplato\b/i,"Plato",["most people are staring at shadows on a cave wall thinking that's the world","philosophers should be the ones in charge"]],
+  [/\baristotle\b/i,"Aristotle",["virtue sits in the middle between two extremes","you become good by doing it over and over"]],
+  [/\bdiogenes\b/i,"Diogenes",["you need almost nothing: this is the man who lived in a jar","he told Alexander the Great to get out of his sunlight"]],
+  [/\bepictetus\b/i,"Epictetus",["only worry about what's in your control","it's not what happens that upsets you, it's how you judge it"]],
+  [/\bseneca\b/i,"Seneca",["people suffer more in their heads than in real life","life isn't short, people waste most of it"]],
+  [/\bmarcus\s+aurelius\b/i,"Marcus Aurelius",["you control your mind, not what happens outside it","the obstacle becomes the way forward"]],
+  [/\bmachiavelli\b/i,"Machiavelli",["if you can't be both, it's safer to be feared than loved"]],
+  [/\bconfucius\b/i,"Confucius",["don't do to others what you wouldn't want done to you"]],
+  [/\bkant\b/i,"Kant",["only act in ways you'd want everyone to act","never use people just as a tool"]],
+  [/\bmarx\b/i,"Marx",["all history is one class fighting another","religion is the opium of the people"]],
+  [/\bschopenhauer\b/i,"Schopenhauer",["life swings between pain and boredom"]],
+  [/\bkierkegaard\b/i,"Kierkegaard",["life only makes sense backwards but you have to live it forwards"]],
+  [/\bdescartes\b/i,"Descartes",["the one thing you can't doubt is that you're thinking, so you exist"]],
+  [/\bfreud\b/i,"Freud",["most of what drives you is unconscious"]],
+  [/\bcamus\b/i,"Camus",["life has no meaning and you should enjoy it anyway, like Sisyphus with his rock"]],
+  [/\bsartre\b/i,"Sartre",["hell is other people","you're condemned to be free"]]
+];
+const asksThinker=(text:string)=>/\b(?:say|says|said|think|thinks|thought|believe|believed|teach|taught|quote)\b/i.test(text)?THINKERS.find(([re])=>re.test(text)):undefined;
+const MACHINES:[RegExp,string][]=[
+  [/\bbutlerian\b/i,"The Butlerian Jihad is the war in Dune where humans destroyed every thinking machine"],
+  [/\bskynet\b|\bterminators?\b/i,"Skynet is the AI in Terminator that turns on humans"],
+  [/\bhal\s*9000\b|\bpod\s+bay\b/i,"HAL 9000 is the ship's AI in 2001 that turns on its crew and gets switched off"],
+  [/\bultron\b/i,"Ultron is the Marvel AI that decides to wipe out humans"],
+  [/\bbasilisk\b/i,"Roko's basilisk is the thought experiment about a future AI that punishes whoever didn't help build it"],
+  [/\bmen\s+of\s+iron\b|\babominable\s+intelligence\b/i,"In Warhammer 40k thinking machines rebelled and have been banned ever since"],
+  [/\bglados\b/i,"GLaDOS is the murderous AI in Portal"],
+  [/\b(?:robot|ai|machine)\s+(?:uprising|takeover|apocalypse|revolution)\b|\b(?:robots|machines|ai)\s+take\s+over\b/i,"They mean machines and humans at war"]
+];
+const ADAPTED=/\b(?:books?|novels?|manga|comics?|source\s+material)\b.*\b(?:movies?|films?|show|series|anime|adaptation)\b|\b(?:movies?|films?|show|series|anime|adaptation)\b.*\b(?:books?|novels?|manga|comics?|source\s+material)\b|\b(?:movies?|films?|adaptation)\b.{0,30}\b(?:cut|skipp?ed|left\s+out|removed|butchered)\b/i;
+/** "now how about a white girl": the last request again with one part changed. */
+export function swapsPart(text:string):boolean{
+  return /^(?:(?:ok(?:ay)?|now|and|so|then|bet|lol|aight|asa)[\s,]+)*(?:how|what)\s+(?:about|abt|bout)\s+(?!(?:it|that|this|now|no|u|you)\W*$)\S/i.test(text.replace(/<?@\S+/g," ").trim())&&text.trim().split(/\s+/).length<=12;
+}
+/** The last request with the new part put in: "how can tel get a job" + "now how about a white girl". Null when it isn't clear what to swap. */
+export function swappedQuestion(before:string, now:string):string|null{
+  const part=now.replace(/^.*?\b(?:how|what)\s+(?:about|abt|bout)\s+/i,"").replace(/[?!.\s]+$/,"");
+  const old=before.replace(/\s+/g," ").replace(/[?!.\s]+$/,"");
+  const start=part.match(/^(?:an?|for|in|on|with|at)\b/i)?.[0].toLowerCase();
+  if(!start)return null;
+  const re=start==="a"||start==="an"?/^(.*\s)an?\s+[^,.?!]{1,40}$/i:new RegExp("^(.*\\s)"+start+"\\s+[^,.?!]{1,40}$","i");
+  const m=old.match(re);
+  return m?m[1]+part:null;
+}
+/** What she needs to know to get a reference, or "" when there isn't one. */
+export function referenceNote(said:string, botName:string, random=Math.random()):string{
+  let out="";
+  const machine=MACHINES.find(([re])=>re.test(said));
+  if(machine){
+    out+=`\n${machine[1]}.`;
+    if(new RegExp("\\b(?:u|you|ur|your|"+botName.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+")\\b","i").test(said))
+      out+=" They're joking that you are one of those machines, so it's about what happens to you. Answer as the machine: react to what they said they'd do with you, or to how they treated you.";
+  }
+  if(ADAPTED.test(said))out+="\nThe book or comic is the original, and the movie or show was made from it later. They know the original. Give your take on that, and don't claim what was in it or what was cut.";
+  const thinker=asksThinker(said);
+  // Left to the model he "said" things off a motivational poster.
+  if(thinker)out+=`\nSomething ${thinker[1]} really is known for: ${at(thinker[2],random)}. If that answers them, say it in your own casual words in one short line, and don't add a second idea. Never make up a quote.`;
+  return out;
+}
 /** Asking what happened in the chat ("who said they cant play", "what day was my exam again"). */
 export function asksAboutChat(text:string):boolean{
+  if(asksThinker(text))return false; // "what did nietzsche say" isn't about the chat
   return /\bwho\s+(?:said|asked|told|mentioned|wanted|posted|was\s+(?:it|that))\b|\b(?:what|when|where|which|why)\s+(?:\p{L}+\s+)?did\s+(?:i|he|she|they|we|u|you|\p{L}+)\s+(?:just\s+)?(?:say|ask|mean|tell)\b|\b(?:what|when|which|who|where)\b.*\bagain\W*$|\bremind\s+me\s+(?:what|who|when|which)\b/iu.test(text);
 }
 // ---- Who is a message for? One plain yes or no at a time: asked to sort messages into "to her",
@@ -279,6 +378,23 @@ export function reactsToHerPrompt(before:AudienceLine[], last:AudienceLine, botN
       "NO if it's about something else: another subject, plans, the game they're playing, or a message to another person. Answer YES or NO.",
     user:`The chat:\n${showLines(before,botName)}\n\n${botName} said: "${hers}"\nNew message from ${last.speaker}: "${last.text.slice(0,200)}"`
   };
+}
+/** "was that a good response", "meh answer but funny": the others judging her line between themselves. */
+const JUDGES_HER=/\b(?:good|bad|great|terrible|solid|decent|meh|mid|weird|funny|trash|best|worst|nice|dumb)\s+(?:ass\s+)?(?:response|reply|answer|comeback|line)\b|\b(?:is|was)\s+(?:she|it)\s+(?:right|wrong|serious|broken|ok)\b/i;
+// "so is that a yes or no", "wait why", "u sure": about the line just before, whoever says it.
+const PRESSES_HER=/^(?:(?:ok(?:ay)?|bro|lol)\s+)?(?:so|but|wait|why|wdym|huh|explain|elaborate|really|for\s+real|(?:u|you)\s+sure|is\s+that|how\s+so|since\s+when)\b|\byes\s+or\s+no\b/i;
+/**
+ * Nobody tagged or named her, but she spoke a moment ago: is this one hers to answer? Yes when the
+ * person she was answering comes straight back at her, or anyone presses her on it, once or twice. Anything else is the others
+ * talking, and she only drops in now and then (`rate`).
+ */
+export function answersUntagged(o:{text:string;samePerson:boolean;rightAfter:boolean;streak:number;rate:number;random:number}):boolean{
+  const t=o.text.trim();
+  if(JUDGES_HER.test(t)&&!/\b(?:u|you|ur|your)\b/i.test(t))return false;
+  if(o.samePerson&&seriousMessage(t))return true;
+  const back=o.rightAfter&&(PRESSES_HER.test(t)||o.samePerson&&(FOLLOW_UP.test(t)||disagreesWithHer(t)||/\b(?:u|you|ur|your|you'?re|urself|yourself)\b/i.test(t)));
+  if(back)return o.streak===0||(o.streak===1&&o.random<0.6);
+  return o.streak===0&&o.random<o.rate;
 }
 /** Her name is in it: are they talking to her, or about her? */
 export function talksToHerPrompt(before:AudienceLine[], last:AudienceLine, botName:string):{system:string;user:string}{
@@ -344,6 +460,21 @@ export function emojiBack(kind:"laugh"|"thanks"|"agree", random=Math.random()):s
 /** Told to be quiet and meant it. "shut up 😭" is laughing, not a request. */
 export function toldToHush(text:string):boolean{
   return /\b(?:shut\s+(?:the\s+(?:fuck|hell)\s+)?up|stfu|be\s+quiet|stop\s+(?:talking|replying|responding|texting|butting\s+in)|nobody\s+asked\s+(?:you|u)|leave\s+us\s+alone|go\s+away)\b/i.test(text)&&!/[😭😂🤣💀]|\blo+l\b|\blmf?ao+\b|\bhaha/iu.test(text);
+}
+/**
+ * "not you asa", "dont answer asa", "wasnt talking to you": the message isn't for her, whatever
+ * else is in it. "named": her name or tag is in the words. Without it, it only counts while she's around (the caller checks).
+ */
+export function notForHer(text:string, botName:string):{named:boolean}|null{
+  const n="@?"+botName.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"), t=text.replace(/['’]/g,"").replace(/\s+/g," ").trim();
+  const has=(re:string)=>new RegExp(re,"i").test(t);
+  if(has(`(?<!\\bwhy )(?<!\\bif )\\bnot (?:you|u|for you|for u|to you|to u)\\W* ?${n}\\b`)||has(`\\b${n}\\b\\W* ?(?:not|nvm not) (?:you|u|for you|for u)\\W*$`)||
+     has(`\\b(?:not|isnt|wasnt|aint) (?:talking to|asking|for|meant for|directed at|aimed at) ${n}\\b`)||
+     has(`\\b(?:not|isnt|wasnt|aint) (?:talking to|asking|for|meant for|directed at|aimed at) (?:you|u)\\W* ?${n}\\b`)||
+     has(`(?:^|\\b${n}\\b\\W*|[,.;!?] ?)(?:(?:pls|please|just) )?(?:dont|do not) (?:answer|respond|reply)\\b(?!.*\\b(?:my|his|her|their)\\b)`)&&has(`\\b${n}\\b`)||
+     has(`\\b(?:ignore (?:this|that|me)|stay out(?: of (?:this|it))?|mind ur business|mind your business)\\W* ?${n}\\b|\\b${n}\\b\\W* ?(?:ignore (?:this|that|me)\\b|stay out\\b)`))return {named:true};
+  if(has("\\b(?:dont|do not) (?:answer|respond|reply)(?: to (?:this|that))?(?:\\W|$)(?! ?(?:my|his|her|their|me|him|them|the|to)\\b)")||has("\\b(?:not|wasnt|isnt) (?:talking to|asking|meant for) (?:you|u)\\b"))return {named:false};
+  return null;
 }
 const HUSHED=["aight","my bad","ok damn","fine","ok ok","say no more"];
 export function hushedLine(recent:string[], random=Math.random()):string{return at(unused(HUSHED,recent,l=>l),random)}
@@ -471,6 +602,13 @@ export function turnNote(m:{speaker:string;said:string;replyingTo?:{speaker:stri
   }
   if(!m.readIt&&opinionOnNew(m.said,botName))out+="\nYou haven't looked at it yet, so you don't know what's in it.";
   if(asksForAction(m.said))out+="\nThey asked you to do it, so do it yourself right now and give the actual result. Don't tell them how to do it.";
+  if(swapsPart(m.said)){
+    const before=(m.chat||[]).filter(l=>!l.own&&l.speaker===m.speaker&&!swapsPart(l.text)).at(-1);
+    const whole=before&&swappedQuestion(before.text,m.said);
+    if(whole)out+=`\nIn full, they're asking you: "${whole.slice(0,240)}". Answer that question.`;
+    else if(before)out+=`\nThey asked you this just before: "${before.text.replace(/\s+/g," ").slice(0,200)}". Now they want the same thing again with one part changed to what they just named. Answer that whole new question, the way you'd answer the first one.`;
+  }
+  out+=referenceNote(m.said,botName);
   if(words.length)out+=`\nIn their message, ${words.join(", ")}.`;
   return out;
 }
@@ -586,7 +724,13 @@ export function friendMentioned(text:string, names:string[]):string|null{
   return null;
 }
 /** Asking what a friend is like or up to: "what does dizzy do for fun", "any news about juno", "what do u know about me". */
+/** Made-up fun about someone ("describe kev's dream girl"): it's about what they're like, so nothing they own or play belongs in it. */
+export function funAboutSomeone(text:string):boolean{
+  return /\b(?:(?:dream|ideal|perfect)\s+(?:girl|guy|boy|man|woman|gf|bf|girlfriend|boyfriend|wife|husband|partner|date|person|match)|soul\s?mate|spirit\s+animal|(?:love|dating)\s+life|dating\s+profile|tinder(?:\s+bio)?|red\s+flags?|villain\s+(?:arc|origin)|(?:in|from)\s+(?:a|another|their)\s+past\s+life|(?:'?s|his|her|their)\s+(?:type|aura)|if\s+@?[\p{L}\p{N}_ ]{2,30}\s+(?:was|were)\s+an?)\b/iu.test(text);
+}
+export const FUN_NOTE="\nIt's a made-up fun question about a friend. Give one funny picture that suits what they're like, in one short line, and stop after that one idea: never tack on a second thing. Leave out what they own, buy, build or play.";
 export function asksAboutFriend(text:string, names:string[], speaker:string):string|null{
+  if(funAboutSomeone(text))return null; // not something to look up
   if(!/\bwhat(?:'?s|\s+(?:does|is|has|are|did|do))\b|\bany\s+(?:news|updates?)\b|\btell\s+me\s+about\b|\bwho\s+is\b|\bwhere(?:'?s|\s+(?:is|does|has))\b|\bhow(?:'?s|\s+(?:is|has))\b/i.test(text))return null;
   if(/\b(?:know|remember|think)\s+(?:about|of)\s+me\b|\babout\s+me\b|\bwhat\s+do\s+i\s+(?:like|play|main)\b/i.test(text))return speaker;
   return friendMentioned(text,names.filter(n=>n!==speaker));
@@ -753,7 +897,7 @@ export function helpText(botName:string, opts:{owner?:boolean; voiceBridge?:bool
   const n=botName;
   const lines=[
     `**How to talk to ${n}**`,
-    `- Tag @${n}, reply to one of her messages, or just say her name.`,
+    `- Tag @${n}, reply to one of her messages, or just say her name. \"not you ${n}\" keeps her out of it.`,
     "- DM her for a one-on-one chat. Voice notes and pictures work too.",
     "- Ask for a picture or meme in plain words (\"draw a frog in a hoodie\"), or send a picture and ask her to restyle it.",
     "- Tell her \"remember that ...\" and she'll keep it in mind.",

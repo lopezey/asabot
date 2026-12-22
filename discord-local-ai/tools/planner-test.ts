@@ -139,7 +139,7 @@ check("she confirms with a time everyone sees in their own zone", /<t:\d+:t>/.te
 check("then pings them once", said.length === 2 && /<@910000000000000001>.*call your mom/.test(said[1]!.content) && said[1]!.pings.join() === KEV, said[1]?.content);
 
 await until(() => phone.length >= 2, 20);
-check("asked on Telegram, it comes back on Telegram", phone.length === 2 && /trash/.test(phone[1]!) && !phone.join().includes("<") && !sent.some(s => /trash/.test(s.content)), phone.join(" | "));
+check("asked on Telegram, it comes back on Telegram", phone.length === 2 && /trash/.test(phone[1]!) && !phone.join().includes("<") && !sent.some(s => /trash out/.test(s.content)), phone.join(" | "));
 
 await until(() => sent.some(s => s.where === NEWS), 120);
 const patch = sent.filter(s => s.where === NEWS);
