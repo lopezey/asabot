@@ -270,6 +270,15 @@ function summarize(results: Result[]) {
   // Staying quiet or only reacting isn't a reply, so it can't be a repeated one.
   const words = (r: Result) => r.replies.map(x => x.text.filter(t => !t.startsWith("[reacts")).join(" ")).filter(t => t.trim());
   const distinct = (f: (t: string) => string) => varied.reduce((n, r) => n + new Set(words(r).map(f)).size, 0);
+  // One changed word counts as different above, so also: how many situations get nearly the same line every time.
+  const parts = (t: string) => { const k = key(t); return new Set(Array.from({ length: Math.max(1, k.length - 2) }, (_, i) => k.slice(i, i + 3))); };
+  const alike = (a: string, b: string) => { const x = parts(a), y = parts(b); return (2 * [...x].filter(g => y.has(g)).length) / (x.size + y.size); };
+  const stuck = varied.filter(r => {
+    const w = words(r);
+    if (w.length < 3 || r.group === "reminder") return false;
+    const pairs = w.flatMap((a, i) => w.slice(i + 1).map(b => alike(a, b)));
+    return pairs.reduce((n, x) => n + x, 0) / pairs.length > 0.55;
+  }).map(r => r.name);
   const total = varied.reduce((n, r) => n + words(r).length, 0);
   const times = all.map(r => r.seconds).sort((a, b) => a - b);
   const modelCalls = all.flatMap(r => r.calls);
@@ -280,6 +289,7 @@ function summarize(results: Result[]) {
     "invented names or quotes": all.filter(r => r.problems.some(p => p.startsWith("invented"))).length,
     "no reply": all.filter(r => r.problems.includes("no reply")).length,
     "different replies to the same message": `${pct(distinct(key), total)}%`,
+    "barely change between tries": stuck.length ? `${stuck.length}/${varied.length}: ${stuck.join(", ")}` : `0/${varied.length}`,
     "different openers": `${pct(distinct(opener), total)}%`,
     "typical seconds to first message": times[Math.floor(times.length / 2)]?.toFixed(1),
     "slowest": times[times.length - 1]?.toFixed(1),

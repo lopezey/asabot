@@ -431,3 +431,38 @@ test("told a message isn't for her, she stays out of it", async () => {
   for (const t of ["Not sure, dont answer you stipid bitch, either id get a server", "dont answer", "wasn't talking to you"]) assert.deepEqual(notForHer(t, "Asa"), { named: false }, t);
   for (const t of ["asa why not you", "asa he dont answer my texts what do i do", "asa why dont you answer", "asa are you a bot or not", "asa am i not your friend", "she dont reply to me", "not sure asa", "is it not good asa"]) assert.equal(notForHer(t, "Asa"), null, t);
 });
+
+test("advice, comebacks and machine jokes go a different way each time", async () => {
+  const { turnNote, asksAdvice, hasOwnAngle, funNote } = await import("../src/policy.ts");
+  const rolls = Array.from({ length: 40 }, (_, i) => i / 40);
+  const chat = [{ speaker: "T", text: "can you give advice on how tel can get a job", own: false }, { speaker: "Asa", text: "show up on time", own: true }];
+  const ways = (said: string, more = {}) => new Set(rolls.map(r => turnNote({ speaker: "T", said, chat, ...more }, "Asa", r))).size;
+  assert.ok(ways("now how about a white girl") >= 8);
+  assert.ok(ways("nah thats cap", { afterHers: true }) >= 6);
+  assert.ok(ways("when the butlerian jihad starts ur first") >= 7);
+  assert.ok(new Set(rolls.map(r => funNote(r))).size >= 5);
+  for (const t of ["give me tips for my interview", "how can kev get a girlfriend", "how do i get a job"]) assert.ok(asksAdvice(t) && hasOwnAngle(t, "Asa"), t);
+  for (const t of ["how do i fix my wifi", "how do u crack an egg", "im bored", "how do i get to the airport"]) assert.ok(!asksAdvice(t) && !hasOwnAngle(t, "Asa"), t);
+});
+
+test("cards, coins and dice are really random", async () => {
+  const { drawn } = await import("../src/policy.ts");
+  const spreads = new Set(Array.from({ length: 30 }, () => drawn("generate a 3 card tarot spread for me")));
+  assert.ok(spreads.size > 25);
+  for (const s of spreads) { const c = s.match(/order: (.+?)\. Use/)![1]!.replace(/ \(reversed\)/g, "").split(", "); assert.equal(new Set(c).size, 3); }
+  assert.match(drawn("asa flip a coin", () => 0.9), /heads/);
+  assert.match(drawn("roll 2d20", () => 0.999), /20 and 20, 40 in total/);
+  assert.match(drawn("roll a dice", () => 0), /came up 1\./);
+  for (const t of ["im on a roll", "flip the table", "bitcoin is up"]) assert.equal(drawn(t), "", t);
+});
+
+test("a name with 's keeps its meaning when a line is rewritten with they", async () => {
+  const { keepName, peopleFacts } = await import("../src/policy.ts");
+  assert.equal(keepName("tito's dream girl is a phone with his name on it", "they're dream girl is a phone with their name on it", ["Tito"]), "Tito's dream girl is a phone with their name on it");
+  assert.equal(keepName("tito's late to his own party", "they're late to their own party", ["Tito"]), "Tito's late to their own party");
+  assert.equal(keepName("tito is late again, he sucks", "they're late again, they suck", ["Tito"]), "Tito is late again, they suck");
+  const people = ["Ann", "Ben", "Cy"].map(name => ({ name, said: ["im " + name], notes: [] }));
+  const leans = new Set(Array.from({ length: 60 }, () => peopleFacts(people, Math.random, "who's ur least favorite here").match(/This time it's (\w+)/)![1]));
+  assert.equal(leans.size, 3);
+  assert.doesNotMatch(peopleFacts(people, Math.random, "who's the worst driver here"), /This time it's/);
+});

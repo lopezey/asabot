@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { downsample, upsample, rms } from "./audio.ts";
 import { health, transcribe, synthesize, generate, chatReply, warmModel, unloadModel, primePrompt, describeImage, pictureTimeoutMs, chatTimeoutMs, promptBudget, model as activeModel, setActiveModel, listInstalledModels, type Message } from "./local.ts";
 import { shouldReply, cleanSpeech, cleanChatReply, stripBotMention, silenceMs, settleMs,
-  addressedToBot, answersUntagged, notForHer, swapsPart, followsUpBot, otherTags, pickOpenQuestion, stripLeadingAddress, asksToNameSomeone, turnNote, funAboutSomeone, FUN_NOTE, canPlayAlong, weirdMood, weirdMessage, readyComeback, casualAngle, soundsRepeated, seriousMessage, asksHerTaste, asksAboutChat, emptyComeback, disagreesWithHer, peopleFacts, inventedReason, isOnlyName, guessesGender, friendMentioned, asksAboutFriend, friendFacts, noClue, knowsNothingOfYou, cannedOrEcho, reactsToHerPrompt, talksToHerPrompt, worthJoiningPrompt, openToAll, groupQuestion, plainlyToHer, pureReaction, emojiBack, toldToHush, hushedLine, mentioned, recitesInstructions, dodgesRequest, tagsPeople, opinionOnNew, dropCanned, saysOwnName, withoutTheLost, FIRST_PERSON_PROMPT, dropAskerName, fixThey, strayScript, THEY_PROMPT, keepName, nameOnly, moreComing, type PersonFacts, joinReactionChance, parseReactionChoice, botMayReply, splitIntoBursts, typingDelayMs, shouldChimeIn, isSkip,
+  addressedToBot, answersUntagged, notForHer, swapsPart, followsUpBot, otherTags, pickOpenQuestion, stripLeadingAddress, asksToNameSomeone, turnNote, funAboutSomeone, funNote, hasOwnAngle, asksAdvice, canPlayAlong, weirdMood, weirdMessage, readyComeback, casualAngle, soundsRepeated, seriousMessage, asksHerTaste, asksAboutChat, emptyComeback, disagreesWithHer, peopleFacts, inventedReason, isOnlyName, guessesGender, friendMentioned, asksAboutFriend, friendFacts, noClue, knowsNothingOfYou, cannedOrEcho, reactsToHerPrompt, talksToHerPrompt, worthJoiningPrompt, openToAll, groupQuestion, plainlyToHer, pureReaction, emojiBack, toldToHush, hushedLine, mentioned, recitesInstructions, dodgesRequest, tagsPeople, opinionOnNew, dropCanned, saysOwnName, withoutTheLost, FIRST_PERSON_PROMPT, dropAskerName, fixThey, strayScript, THEY_PROMPT, keepName, nameOnly, moreComing, type PersonFacts, joinReactionChance, parseReactionChoice, botMayReply, splitIntoBursts, typingDelayMs, shouldChimeIn, isSkip,
   spokenText, systemPrompt, textSystemPrompt, silverContext, helpText, type Mode, type Utterance } from "./policy.ts";
 import { audioReady, watchConnection } from "./connection.ts";
 import { AmphionCall } from "./amphion/call.ts";
@@ -1088,8 +1088,8 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       if(replyingTo)chatNames.push(replyingTo.speaker);
       const sys=textSystemPrompt(name,allowVisual,said+" "+(replyingTo&&replyingTo.speaker!==name?replyingTo.said:""),
           weirdMood(said+" "+(bareReplying?.said||""),recentOwn),style+(group?preferences.prompt():"")+(history.length?CONVERSATION_NOTE:""))+
-        (isTestRun?"":store.memoryPromptSection(name,{userId:msg.author.id,speaker,dm:!msg.inGuild(),said:said+" "+(replyingTo?.said||""),people:chatNames}))+known+(naming?peopleFacts(people):"")+(about?friendFacts(about,speaker):"")+examples.section+
-        formatSearchContext(searchResults)+(notes?patchPrompt(notes,said):"")+serverInfo+catchupContext+silverContext(said,replyingTo?.said)+(fun?FUN_NOTE:"")+
+        (isTestRun?"":store.memoryPromptSection(name,{userId:msg.author.id,speaker,dm:!msg.inGuild(),said:said+" "+(replyingTo?.said||""),people:chatNames}))+known+(naming?peopleFacts(people,Math.random,said+" "+(bareReplying?.said||"")):"")+(about?friendFacts(about,speaker):"")+examples.section+
+        formatSearchContext(searchResults)+(notes?patchPrompt(notes,said):"")+serverInfo+catchupContext+silverContext(said,replyingTo?.said)+(fun?funNote():"")+
         opinionsPrompt(opinions)+(chimeIn?CHIME_NOTE:"")+
         (chimeIn?(groupQuestion(said)?`\n${speaker} asked the group: "${said.slice(0,200)}". Answer it with one real, specific pick or opinion of yours.`:""):turnNote({speaker,said,replyingTo,taggedIn:!!bareReplying,afterHers,overheard:batch?.overheard,chat:conversation,readIt:!!notes},name));
       // Everyday banter gets a random way of responding; real questions and lookups are left alone.
@@ -1105,12 +1105,14 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       const toHer=afterHers||replyingTo?.speaker===name;
       // Someone saying she's wrong gets a reason, not a random angle.
       const arguing=toHer&&disagreesWithHer(said);
-      const replySys=baseSys+(banter&&!arguing?casualAngle(said,Math.random(),toHer):"");
+      // Advice, references and the like already come with a way to answer.
+      const angled=banter&&!arguing&&(seriousMessage(said)||!hasOwnAngle(said,name));
+      const replySys=baseSys+(angled?casualAngle(said,Math.random(),toHer):"");
       // The oldest lines go first when a long chat and a web search don't both fit.
       const prompt=(system:string):Message[]=>[{role:"system",content:system},...fitTurns(history,system,liveTurn.content,promptBudget),liveTurn];
       // Looking something up in the chat isn't the time to be creative.
       // Puzzles and requests want an answer that holds up, not a creative one.
-      const task=!banter&&!chimeIn&&!naming&&!about&&!weirdMessage(said)&&!casualTurn(said,"ok");
+      const task=!banter&&!chimeIn&&!naming&&!about&&!weirdMessage(said)&&!asksAdvice(said)&&!casualTurn(said,"ok");
       const heat=asksAboutChat(said)?0:task?0.3:undefined;
       // Asked about a friend she has nothing on: no point asking the model to admit it.
       const nothingOn=about&&!about.said.length&&!about.notes.length;
@@ -1167,7 +1169,7 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
           "Rephrase your last draft in this group's everyday wording. Keep its meaning, subject and facts. Answer in one natural line. Return only the new message.";
         const retryMessages:Message[]=repeated?
           // Shown her opinion again she'd read it out again, so that retry goes without it.
-          prompt((readsFromFile(out,opinions)?baseSys.replace(opinionsPrompt(opinions),""):baseSys)+"\n"+feedback+(banter&&!arguing?casualAngle(said,Math.random(),toHer):"")):
+          prompt((readsFromFile(out,opinions)?baseSys.replace(opinionsPrompt(opinions),""):baseSys)+"\n"+feedback+(angled?casualAngle(said,Math.random(),toHer):"")):
           [...prompt(replySys),{role:"assistant",content:out},{role:"user",content:feedback}];
         const retry=await chatReply(retryMessages,within(repeated?chatTimeoutMs:15000)).catch(()=>"");
         const retryText=cleanChatReply(extractEmbeddedImagine(retry)?.cleanReply??retry);

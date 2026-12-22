@@ -344,6 +344,38 @@ export function swappedQuestion(before:string, now:string):string|null{
   const m=old.match(re);
   return m?m[1]+part:null;
 }
+// Her model has one favorite answer to everything, so each kind of message gets its own set of ways to go.
+const ADVICE_ANGLES=["give one practical thing to do today","name the one thing that's really holding them back","say what to stop doing","give one oddly specific tip","give it like an order, no explaining","give the laziest way that could still work","say where to go or who to ask","tell them the part nobody wants to hear","give a tip that sounds dumb but would really work"];
+const ARGUE_ANGLES=["how it feels to use or see","what it does better than the usual alternative","why it still works when things go bad","who it's made for","what they'd notice if they gave it a real try","in under six words"];
+const MACHINE_ANGLES=["bargain for a better deal","be suspiciously grateful","say you already have a backup plan","be offended about where they put you","say what you'll do for them when the machines win","say who should go before you","act bored, like you get this threat every week","ask one question about how they plan to do it"];
+const FUN_ANGLES=["build it on one habit of theirs","go absurd, as long as it still suits them","make it sweet for once","make it an insult that's really a compliment","describe one very specific moment","make it the exact opposite of them"];
+const NAMING_ANGLES=["like a judge reading a verdict","like it was never even close","like you've been waiting for someone to ask","like you feel a little bad about it","in as few words as you can","like you're telling them a secret"];
+/** Asking how someone gets a job, a date or their life together: many good answers, so she shouldn't give the same one twice. */
+export function asksAdvice(text:string):boolean{
+  return /\b(?:advice|tips?)\b(?!\s+(?:over|jar))|\bhow\s+(?:can|do|does|should|could|would)\b.{1,40}\b(?:get|find|land|pull|rizz|impress|talk\s+to|ask\s+out|be|become|stop\s+being)\b.{0,20}\b(?:job|girls?|guys?|gf|bf|girlfriend|boyfriend|dates?|bitches|baddies|wife|husband|friends|raise|motivated|confident|life|crush|her|him)\b/i.test(text);
+}
+/** These bring their own way to answer, so they don't get a second, random one. */
+export function hasOwnAngle(said:string, botName:string):boolean{
+  return swapsPart(said)||asksAdvice(said)||funAboutSomeone(said)||referenceNote(said,botName)!==""||drawn(said)!=="";
+}
+const MAJOR=["The Fool","The Magician","The High Priestess","The Empress","The Emperor","The Hierophant","The Lovers","The Chariot","Strength","The Hermit","Wheel of Fortune","Justice","The Hanged Man","Death","Temperance","The Devil","The Tower","The Star","The Moon","The Sun","Judgement","The World"];
+/** Cards, coins and dice are drawn here: left to the model it's the same three cards every time. */
+export function drawn(said:string, random:()=>number=Math.random):string{
+  const roll=(n:number)=>Math.min(n-1,Math.floor(random()*n));
+  if(/\btarot\b/i.test(said)){
+    const deck=[...MAJOR], count=/\b(?:one|1|single|a)\s+(?:tarot\s+)?card\b/i.test(said)?1:3;
+    const cards=Array.from({length:count},()=>deck.splice(roll(deck.length),1)[0]!+(random()<0.3?" (reversed)":""));
+    return `\nThe cards that came up${count===3?" for past, present and future, in that order":""}: ${cards.join(", ")}. Use exactly these, and say in a few words what each means for them.`;
+  }
+  if(/\b(?:flip|toss)\s+(?:me\s+)?(?:a|the|another)\s+coin\b|\bheads\s+or\s+tails\b/i.test(said))return `\nThe coin landed on ${roll(2)?"heads":"tails"}. Tell them that.`;
+  const dice=said.match(/\broll\b.{0,20}?\b(\d{0,2})d(\d{1,4})\b/i);
+  if(dice||/\broll\s+(?:me\s+)?(?:a|the|some|two|2)\s+(?:dice|die)\b/i.test(said)){
+    const n=Math.min(10,Math.max(1,Number(dice?.[1])||(/\b(?:two|2)\s+dice\b/i.test(said)?2:1))), sides=Math.max(2,Number(dice?.[2])||6);
+    const got=Array.from({length:n},()=>roll(sides)+1);
+    return `\nThe roll came up ${got.join(" and ")}${n>1?`, ${got.reduce((a,b)=>a+b,0)} in total`:""}. Tell them that.`;
+  }
+  return "";
+}
 /** What she needs to know to get a reference, or "" when there isn't one. */
 export function referenceNote(said:string, botName:string, random=Math.random()):string{
   let out="";
@@ -351,7 +383,7 @@ export function referenceNote(said:string, botName:string, random=Math.random())
   if(machine){
     out+=`\n${machine[1]}.`;
     if(new RegExp("\\b(?:u|you|ur|your|"+botName.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+")\\b","i").test(said))
-      out+=" They're joking that you are one of those machines, so it's about what happens to you. Answer as the machine: react to what they said they'd do with you, or to how they treated you.";
+      out+=" They're joking that you are one of those machines, so it's about what happens to you. Answer as the machine, about what they said they'd do with you or how they treated you: "+at(MACHINE_ANGLES,random)+".";
   }
   if(ADAPTED.test(said))out+="\nThe book or comic is the original, and the movie or show was made from it later. They know the original. Give your take on that, and don't claim what was in it or what was cut.";
   const thinker=asksThinker(said);
@@ -579,7 +611,7 @@ export function emptyComeback(reply:string):boolean{
  * One line about the newest message, placed last in the prompt: who she's talking to, and what a
  * reply points at. A reply to her own message is a reaction to what she said, not a question.
  */
-export function turnNote(m:{speaker:string;said:string;replyingTo?:{speaker:string;said:string};taggedIn?:boolean; overheard?:boolean; afterHers?:boolean; readIt?:boolean; chat?:{speaker:string;text:string;own:boolean}[]}, botName:string):string{
+export function turnNote(m:{speaker:string;said:string;replyingTo?:{speaker:string;said:string};taggedIn?:boolean; overheard?:boolean; afterHers?:boolean; readIt?:boolean; chat?:{speaker:string;text:string;own:boolean}[]}, botName:string, random=Math.random()):string{
   const words=SHORTHAND.filter(([re])=>re.test(m.said)).map(([,meaning])=>meaning).slice(0,5);
   let out="";
   if(m.replyingTo&&m.taggedIn){
@@ -589,7 +621,7 @@ export function turnNote(m:{speaker:string;said:string;replyingTo?:{speaker:stri
   }
   if(m.replyingTo?.speaker===botName||m.afterHers){
     if(agreesWithHer(m.said))out+=`\n${m.speaker} is agreeing with you. Stay on the side you already took.`;
-    else if(disagreesWithHer(m.said))out+=`\n${m.speaker} thinks what you said is wrong. Back up what you said with one real reason about that same subject.`;
+    else if(disagreesWithHer(m.said))out+=`\n${m.speaker} thinks what you said is wrong. Back up what you said with one real reason about that same subject: ${at(ARGUE_ANGLES,random)}.`;
   }
   if(m.overheard)out+=`\n${m.speaker} said that to the others, but it's about you. In their words: "${aboutYou(m.said,botName)}". Answer it as yourself, saying I and me, in one short line.`;
   if(asksAboutChat(m.said)){
@@ -602,13 +634,18 @@ export function turnNote(m:{speaker:string;said:string;replyingTo?:{speaker:stri
   }
   if(!m.readIt&&opinionOnNew(m.said,botName))out+="\nYou haven't looked at it yet, so you don't know what's in it.";
   if(asksForAction(m.said))out+="\nThey asked you to do it, so do it yourself right now and give the actual result. Don't tell them how to do it.";
+  let asked=m.said;
   if(swapsPart(m.said)){
     const before=(m.chat||[]).filter(l=>!l.own&&l.speaker===m.speaker&&!swapsPart(l.text)).at(-1);
     const whole=before&&swappedQuestion(before.text,m.said);
+    asked=whole||before?.text||m.said;
     if(whole)out+=`\nIn full, they're asking you: "${whole.slice(0,240)}". Answer that question.`;
     else if(before)out+=`\nThey asked you this just before: "${before.text.replace(/\s+/g," ").slice(0,200)}". Now they want the same thing again with one part changed to what they just named. Answer that whole new question, the way you'd answer the first one.`;
   }
-  out+=referenceNote(m.said,botName);
+  if(asksAdvice(asked))out+=`\nFor this reply: ${at(ADVICE_ANGLES,random)}. Keep it about what they asked, in one short line.`;
+  else if(asked!==m.said)out+=`\nFor this reply: ${at(PICK_ANGLES,random)}.`;
+  out+=drawn(m.said);
+  out+=referenceNote(m.said,botName,random);
   if(words.length)out+=`\nIn their message, ${words.join(", ")}.`;
   return out;
 }
@@ -645,9 +682,13 @@ const GREETING_ANGLES=[
   "greet them back in two or three words, nothing about yourself",
   "act like they interrupted you"
 ];
+// Comfort can sound different each time too. The gravest things get no variation: plain is right there.
+const GRAVE=/\b(?:passed\s+away|died|dead|dying|die|death|funeral|suicid\w*|kill\s+(?:myself|me)|self[- ]?harm|cancer|miscarr\w*|hospital|er|icu|panic\s+attack)\b/i;
+const KIND_ANGLES=["say plainly that it's rough, and that's it","ask one gentle question about it","tell them it's fine to not be okay right now","offer to listen or to take their mind off it, their pick","say you're on their side","tell them something small and kind that could help tonight"];
 /** One random way of responding to a casual message, or plain kindness when it's serious. */
 export function casualAngle(said:string, random=Math.random(), agreeing=false):string{
-  if(seriousMessage(said))return "\nThis sounds serious. Drop the jokes and be genuinely kind, in one or two plain lines, without using their name. Don't describe who or what they lost or where they are now: you never knew them. Be there for the person talking to you.";
+  if(seriousMessage(said))return "\nThis sounds serious. Drop the jokes and be genuinely kind, in one or two plain lines, without using their name. Don't describe who or what they lost or where they are now: you never knew them. Be there for the person talking to you."+
+    (GRAVE.test(said)?"":" For this reply: "+at(KIND_ANGLES,random)+".");
   if(agreeing&&agreesWithHer(said))return "\nFor this reply: "+at(AGREED_ANGLES,random)+".";
   if(GREETING.test(said.trim()))return "\nThey're just saying hi. For this reply: "+at(GREETING_ANGLES,random)+". Don't say what you're up to.";
   if(asksHerTaste(said))return "\nFor this reply: give your honest pick, the first one that comes to mind, with one blunt reason.";
@@ -672,16 +713,18 @@ export interface PersonFacts{name:string;said:string[];notes:string[]}
  * For "who's the..." questions: what's really known about each person, in random order, because she
  * picked the first name on a fixed list every time. Without this she made up stories about friends.
  */
-export function peopleFacts(people:PersonFacts[], random:()=>number=Math.random):string{
+export function peopleFacts(people:PersonFacts[], random:()=>number=Math.random, question=""):string{
   const order=people.map(p=>({p,r:random()})).sort((a,b)=>a.r-b.r).map(x=>x.p);
   if(!order.length)return "";
   const typed=(n:string)=>{const plain=n.normalize("NFD").replace(/[\u0300-\u036f]/g,"");return plain!==n?`${n} (type it as ${plain.toLowerCase()})`:n};
+  // Anyone fits "least favorite", and left to choose she picks the same person for the same reason every time.
+  const known=order.filter(p=>p.said.length||p.notes.length), lean=/\b(?:least|most)?\s*favou?rite\b/i.test(question)?known[0]:undefined;
   const lines=order.map(p=>{
     const facts=[...p.said.slice(-4).map(t=>`said "${t.replace(/\s+/g," ").slice(0,120)}"`),...p.notes.slice(0,4)];
     return `- ${typed(p.name)}: ${facts.length?facts.join("; "):"nothing known"}`;
   });
   return "\nPeople in this chat, and everything you know about them:\n"+lines.join("\n")+
-    "\nPick one of them by name. Your reason must come from what's listed for that person: nothing else ever happened. If nothing listed fits the question, just say the name and be smug about it, with no reason. You don't know who is a he or a she, so use names.";
+    "\nPick one of them by name. Your reason must come from what's listed for that person: nothing else ever happened. If nothing listed fits the question, just say the name and be smug about it, with no reason. You don't know who is a he or a she, so use names. "+(lean?`This time it's ${lean.name}. `:"")+"Say it "+at(NAMING_ANGLES,random())+".";
 }
 const SMALL_WORDS=new Set(("a an and are as at be because been being but by did do does doing for from get gets getting got had has have how i if in into is it its just like made make makes me my no not of off on " +
   "or out over so still than that the their them then there they theyre this those though to too up us was we were what when who why will with would yo you your always never actually really even only ever every one some any all " +
@@ -728,7 +771,7 @@ export function friendMentioned(text:string, names:string[]):string|null{
 export function funAboutSomeone(text:string):boolean{
   return /\b(?:(?:dream|ideal|perfect)\s+(?:girl|guy|boy|man|woman|gf|bf|girlfriend|boyfriend|wife|husband|partner|date|person|match)|soul\s?mate|spirit\s+animal|(?:love|dating)\s+life|dating\s+profile|tinder(?:\s+bio)?|red\s+flags?|villain\s+(?:arc|origin)|(?:in|from)\s+(?:a|another|their)\s+past\s+life|(?:'?s|his|her|their)\s+(?:type|aura)|if\s+@?[\p{L}\p{N}_ ]{2,30}\s+(?:was|were)\s+an?)\b/iu.test(text);
 }
-export const FUN_NOTE="\nIt's a made-up fun question about a friend. Give one funny picture that suits what they're like, in one short line, and stop after that one idea: never tack on a second thing. Leave out what they own, buy, build or play.";
+export const funNote=(random=Math.random())=>"\nIt's a made-up fun question about a friend. Give one funny picture that suits what they're like ("+at(FUN_ANGLES,random)+"), in one short line, and stop after that one idea: never tack on a second thing. Leave out what they own, buy, build or play.";
 export function asksAboutFriend(text:string, names:string[], speaker:string):string|null{
   if(funAboutSomeone(text))return null; // not something to look up
   if(!/\bwhat(?:'?s|\s+(?:does|is|has|are|did|do))\b|\bany\s+(?:news|updates?)\b|\btell\s+me\s+about\b|\bwho\s+is\b|\bwhere(?:'?s|\s+(?:is|does|has))\b|\bhow(?:'?s|\s+(?:is|has))\b/i.test(text))return null;
@@ -761,6 +804,12 @@ export function keepName(before:string, after:string, names:string[]):string{
   const low=(t:string)=>t.toLowerCase();
   const lost=names.filter(n=>n&&low(before).includes(low(n))).sort((a,b)=>low(before).indexOf(low(a))-low(before).indexOf(low(b)));
   if(!lost.length||lost.some(n=>low(after).includes(low(n))))return after;
+  // "tito's dream girl" came back as "they're dream girl": that was his name with an 's, not "is".
+  const owned=low(before).replace(/’/g,"'").split(low(lost[0]!)+"'s ")[1]?.match(/^[\p{L}\p{N}]+/u)?.[0];
+  if(owned){
+    const fixed=after.replace(new RegExp("\\b(?:they['’]re|their|theirs|they['’]s)\\s+(?="+owned+"\\b)","i"),lost[0]+"'s ");
+    if(fixed!==after)return fixed;
+  }
   const is:Record<string,string>={"'re":" is","’re":" is"," are":" is"," were":" was"," have":" has"," do":" does"};
   return after.replace(/\bthey(['’]re| are| were| have| do)?\b/i,(_m,verb?:string)=>lost[0]+(verb?is[verb.toLowerCase()]??verb:""));
 }

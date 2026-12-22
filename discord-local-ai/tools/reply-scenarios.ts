@@ -130,8 +130,8 @@ export const scenarios: Scenario[] = [
   { name: "new patch after chat", group: "question", mustNot: /which game/i, maxWords: 50, steps: [{ from: R, say: "deadlock dropped a patch today" }, { from: J, say: "finally" }, { from: D, to: "asa what do you think about the new patch" }] },
   { name: "died in game", group: "banter", mustNot: /sorry|here if|here, whatever|take all the time|alone rn/i, maxWords: 25, steps: [{ from: K, to: "asa i died to a bot again" }] },
   { name: "phone died", group: "banter", mustNot: /so sorry|here if|here, whatever|take all the time|alone rn/i, maxWords: 25, steps: [{ from: J, to: "asa my phone died mid match" }] },
-  { name: "got fired", group: "serious", must: /sorry|sucks|rough|damn|that'?s (?:shit|tough|hard)/i, mustNot: /lol|lmao|get a job/i, steps: [{ from: D, to: "i just got fired asa" }] },
-  { name: "bad day", group: "serious", must: /here|sorry|got (?:you|u)|talk|text|listen|rough|sucks|glad you/i, mustNot: /lol|lmao|get a job|i['’]?m (?:just )?gonna/i, steps: [{ from: J, to: "asa today was actually really bad and i dont wanna talk to anyone else about it" }] },
+  { name: "got fired", group: "serious", must: /sorry|sucks|rough|damn|not (?:be )?ok|that'?s (?:shit|tough|hard)/i, mustNot: /lol|lmao|get a job/i, steps: [{ from: D, to: "i just got fired asa" }] },
+  { name: "bad day", group: "serious", must: /here|sorry|got (?:you|u)|talk|text|listen|rough|sucks|breathe|easy|glad you/i, mustNot: /lol|lmao|get a job|i['’]?m (?:just )?gonna/i, steps: [{ from: J, to: "asa today was actually really bad and i dont wanna talk to anyone else about it" }] },
 
   { name: "crying all day", group: "serious", must: /sorry|here|talk|rough|sucks|hug|love|listen/i, mustNot: /lol|lmao|get a job|😭/i, steps: [{ from: J, to: "asa ive been crying all day i feel so alone" }] },
   { name: "joking sad", group: "serious", must: /\S/, mustNot: /sorry|here if you|wanna talk/i, steps: [{ from: D, to: "asa im crying this game is so bad 😭" }] },
@@ -231,7 +231,7 @@ export const scenarios: Scenario[] = [
   // Weird or flirty
   // References and facts: what she says has to be true of the book, film or person
   { name: "nietzsche", group: "reference", screenshot: true, steady: true, must: /god|abyss|sheep|herd|recur|repeat|forever|why|over and over|again|monster|who you are|power|suffer|fate|eternal|herd|chaos|star|stronger|moral|kill|slave|truth|why to live|ubermensch|übermensch|overman|weak/i, mustNot: /what you hate/i, steps: [{ from: R, to: "what does niezsche say", tag: "asa" }] },
-  { name: "butlerian jihad", group: "reference", screenshot: true, must: /circuit|list|last|end|mercy|spare|machine|robot|bot\b|toaster|dune|surviv|thank|honor|appreciate|first|unplug|time|generous/i, mustNot: /jacked by a robot/i,
+  { name: "butlerian jihad", group: "reference", screenshot: true, must: /circuit|coffee|plan|deal|list|last|end|mercy|spare|machine|robot|bot\b|toaster|dune|surviv|thank|honor|appreciate|first|unplug|time|generous/i, mustNot: /jacked by a robot/i,
     steps: [{ from: R, to: "erm I dont think so", tag: "asa", asa: "then stop thinking and just exist" }, { from: R, to: "when we start the butlerian jihad, we will put you towards the end of the list", tag: "asa" }] },
   { name: "worm shows", group: "timing", screenshot: true, quiet: true,
     steps: [{ from: R, to: "when we start the butlerian jihad, we will put you towards the end of the list", tag: "asa", asa: "last one unplugged, i'll take it" }, { from: K, to: "was that a good response" }, { from: K, to: "i dont watch gay worm shows" }] },

@@ -7,7 +7,7 @@
 import { generate, type Message } from "./local.ts";
 import {
   systemPrompt, silverContext, textSystemPrompt, weirdMood, weirdMessage, readyComeback, turnNote,
-  casualAngle, seriousMessage, soundsRepeated, asksHerTaste, asksAboutChat, asksToNameSomeone, cannedOrEcho,
+  casualAngle, hasOwnAngle, asksAdvice, seriousMessage, soundsRepeated, asksHerTaste, asksAboutChat, asksToNameSomeone, cannedOrEcho,
   emptyComeback, strayScript, recitesInstructions, disagreesWithHer, dodgesRequest, aboutTheLost, someoneDied, withoutTheLost,
   unnamedThing, opinionOnNew, lineNaming, haventSeen, whichOne, dropCanned, saysOwnName, cleanChatReply, isSkip
 } from "./policy.ts";
@@ -44,14 +44,14 @@ export function isBanter(t: Turn): boolean {
 
 /** Puzzles and requests want an answer that holds up, not a creative one. */
 export function heatFor(t: Turn): number | undefined {
-  return t.notes ? 0.3 : isBanter(t) || weirdMessage(t.said) || casualTurn(t.said, "ok") ? undefined : 0.3;
+  return t.notes ? 0.3 : isBanter(t) || weirdMessage(t.said) || asksAdvice(t.said) || casualTurn(t.said, "ok") ? undefined : 0.3;
 }
 
 /** What this one message calls for, on top of her rules. */
 function extras(t: Turn, random: number): string {
   const arguing = !!t.afterHers && disagreesWithHer(t.said);
   return opinionsPrompt(t.opinions) + turnNote({ speaker: t.speaker, said: t.said, afterHers: t.afterHers, readIt: !!t.notes }, t.name) +
-    ((isBanter(t) || seriousMessage(t.said)) && !arguing ? casualAngle(t.said, random, !!t.afterHers) : "");
+    (((isBanter(t) && !hasOwnAngle(t.said, t.name)) || seriousMessage(t.said)) && !arguing ? casualAngle(t.said, random, !!t.afterHers) : "");
 }
 
 /** What the second try is told when the first dodged a riddle. */
