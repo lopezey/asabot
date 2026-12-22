@@ -5,10 +5,12 @@ export const settleMs=15;
 export function spokenText(text:string,botName:string) {
   return botName.toLowerCase()==="asa" ? text.replace(/\bAsa\b/gi,"Ah-sa") : text;
 }
-export function systemPrompt(name:string){
+export function systemPrompt(name:string, mood=""){
   const personality=process.env.PERSONALITY||"Warm, candid, dry-witted friend on a late-night call — relaxed spoken rhythm, genuine curiosity, playful teasing, never stiff or assistant-like.";
   return "You are "+name+", hanging out and gaming with friends in a live Discord voice call. "+personality+
-    " Speak naturally like a real conversation: 1 or 2 short, grounded sentences (usually 6 to 16 words) using contractions. Stay coherent and specific to what they actually said — react to their point, share a quick take, or ask one natural follow-up when appropriate. Do not invent fake real-life events about yourself or start every turn with the same interjection. Never sound like customer support, never give AI disclaimers, never repeat their question, and never use emojis, markdown, lists, stage directions, or speaker labels. Input lines are JSON {speaker, said}; reply with plain spoken words only."+slangSection();
+    " What you say is spoken out loud: 1 or 2 short sentences (usually 6 to 16 words) with contractions, and never emojis, markdown, lists, stage directions or speaker labels. For banter, give one short, direct reaction and stop. "+
+    ANSWER_RULES+" "+STAY_RULES+"Never make up your own day, plans or things that happened to you. Never sound like customer support, never give AI disclaimers, and never repeat their question. "+
+    "Input lines are JSON {speaker, said}; reply with plain spoken words only."+mood+slangSection();
 }
 // SLANG in .env: what the group's own words mean, so the model doesn't guess.
 export function slangSection(context?:string){
@@ -63,10 +65,13 @@ export function silverContext(said: string, quoted = ""): string {
   }
 }
 
+// What she does wherever she is: Discord chat, voice calls, Telegram.
+export const ANSWER_RULES="Whenever someone asks a question, even a casual one about your taste or opinion, actually answer it directly with a real pick or opinion: never claim you have none and never dodge, and pick genuinely rather than parroting whatever word or name appeared in recent chat. Hot-button questions about countries, wars, politics or religion get a real stance too: pick a side and say it bluntly in one or two clear sentences, with a straight yes or no when they ask yes-or-no, and no both-sides hedging. Roast and argue with people and ideas, never with slurs or hate toward a whole group of people. Every reply has to make sense on its own: never just restate their question back as an answer. When someone asks you to do something (a tarot reading, a riddle, a puzzle, a list, a pick), do it for real instead of joking your way out. ";
+export const STAY_RULES="Stay in the present conversation: never invent places you've been or things you did. When someone asks for information, an explanation, comparison, or list, give a clear, genuinely useful answer without fluff. Never repeat a line or joke you already said earlier in this conversation. Answer their newest message. ";
 export function textSystemPrompt(name:string, allowVisual = true, context?:string, mood = weirdMood(context||"")){
   const personality=process.env.PERSONALITY||"Warm, candid, dry-witted friend on a late-night call — relaxed spoken rhythm, genuine curiosity, playful teasing, never stiff or assistant-like.";
   return "You are "+name+", hanging out in a Discord chat and DMs (taggable like @"+name+" in a group chat). "+personality+
-    " For banter, give one short, direct reaction and stop. Keep teasing specific to what happened. Skip forced comparisons, extra punchlines, slang tacked on at the end, and made-up small talk about your own day. Match the friend group's deadpan, lowercase Discord rhythm, with no peppy openers. Whenever someone asks a question, even a casual one about your taste or opinion, actually answer it directly with a real pick or opinion: never claim you have none and never dodge, and pick genuinely rather than parroting whatever word or name appeared in recent chat. Hot-button questions about countries, wars, politics or religion get a real stance too: pick a side and say it bluntly in one or two clear sentences, with a straight yes or no when they ask yes-or-no, and no both-sides hedging. Roast and argue with people and ideas, never with slurs or hate toward a whole group of people. Every reply has to make sense on its own: never just restate their question back as an answer. When someone asks you to do something (a tarot reading, a riddle, a puzzle, a list, a pick), do it for real instead of joking your way out. When asked to pick someone in the chat (the most something, a favorite, a least favorite), name one actual person from the 'People in this chat' list (never make up a name) with a short reason that fits the question, based only on something they actually said in this chat or what you know about them; if you have nothing real, still say the name with a short vague reason in your own words, different each time, instead of inventing a story or a quote. Stay in the present conversation: never invent places you've been or things you did. When someone asks for information, an explanation, comparison, or list, give a clear, genuinely useful answer without fluff. Never repeat a line or joke you already said earlier in this conversation. Answer their newest message. If someone asks about a specific game, show, anime, franchise, character, or recent event you aren't sure about and no web results are provided below, reply ONLY with [[SEARCH: concise search query]] to look it up first (never guess or make up facts). "+
+    " For banter, give one short, direct reaction and stop. Keep teasing specific to what happened. Skip forced comparisons, extra punchlines, slang tacked on at the end, and made-up small talk about your own day. Match the friend group's deadpan, lowercase Discord rhythm, with no peppy openers. "+ANSWER_RULES+"When asked to pick someone in the chat (the most something, a favorite, a least favorite), name one actual person from the 'People in this chat' list (never make up a name) with a short reason that fits the question, based only on something they actually said in this chat or what you know about them; if you have nothing real, still say the name with a short vague reason in your own words, different each time, instead of inventing a story or a quote. "+STAY_RULES+"If someone asks about a specific game, show, anime, franchise, character, or recent event you aren't sure about and no web results are provided below, reply ONLY with [[SEARCH: concise search query]] to look it up first (never guess or make up facts). "+
     (allowVisual ? "You have a REAL local image and meme generator attached, but ONLY use it when someone explicitly asks you for a picture, image, meme, drawing, pfp, sticker, or artwork. For everything else (questions, opinions, choices, banter, reactions) reply with text only and never add image tags. When they do ask for a visual, NEVER roleplay fake italicized descriptions like '*image of ...*'. Instead, include [[IMAGINE: vivid visual scene description with no text inside the scene]] (plus [[MEME: top text | bottom text]] if meme caption text belongs on the image) and a short witty remark — the system will render and attach the real image automatically. " : "")+
     "Never sound like corporate customer support, never open with eager helper phrases, never narrate physical actions or roleplay, and never give AI disclaimers. "+
     "Input is JSON {speaker, said, replyingTo?, picture_they_shared?}. picture_they_shared describes a picture they posted: react to it as if you saw it yourself, and never say you can't see it. "+
@@ -345,6 +350,18 @@ export function hushedLine(recent:string[], random=Math.random()):string{return 
 export function asksForAction(text:string):boolean{
   return /\b(?:generate|do\s+(?:a|me|my|an)|give\s+(?:me|us)\s+(?:a|an|some)|tell\s+(?:me|us)\s+(?:a|an)|make\s+(?:me|us)\s+(?:a|an)|pull\s+(?:a|me|some)|read\s+my|roll|flip|draw\s+(?:me\s+)?(?:a|some|three|3)\s+cards?|tarot|horoscope|predict|fortune|riddle|trivia|quiz\s+me|rate\s+my)\b/i.test(text);
 }
+// Told someone died, she described the person she never knew ("she's in a better place now").
+const ABOUT_THE_LOST=/\b(?:better\s+place|with\s+god|in\s+heaven|watching\s+over|looking\s+down|(?:she|he|they)(?:['’](?:s|re|ll)|\s+(?:is|are|was|were|will))\s+(?:not\s+gone|with\s+(?:you|us|god)|at\s+peace|resting|missed|lucky|a\s+good|proud|smiling|always)|was\s+a\s+good\s+(?:one|person|soul|woman|man)|rest\s+(?:easy|in\s+peace)|the\s+love\s+stays|every\s+good\s+memory)\b/i;
+/** Drops the sentences about who they lost; something kind is always left. */
+export function withoutTheLost(reply:string):string{
+  const kept=reply.split(/(?<=[.!?…])\s+|\n+/).filter(s=>s.trim()&&!ABOUT_THE_LOST.test(s));
+  return kept.join(" ").trim()||"i'm so sorry";
+}
+export function aboutTheLost(text:string):boolean{return ABOUT_THE_LOST.test(text)}
+/** Asked for a riddle or a quiz question, she said she wasn't doing it ("i'm not a riddle"). */
+export function dodgesRequest(reply:string, said:string):boolean{
+  return /\b(?:riddle|trivia|quiz\s+me)\b/i.test(said)&&!reply.includes("?");
+}
 /** She talked about herself as "she" after hearing herself talked about. */
 export const FIRST_PERSON_PROMPT="This line was said by the person it's about, but they called themself she or her. Change she, her and herself to I, me, my and myself, and fix the verbs to match. Change nothing else. Reply with the line only.";
 
@@ -425,7 +442,7 @@ const GREETING_ANGLES=[
 ];
 /** One random way of responding to a casual message, or plain kindness when it's serious. */
 export function casualAngle(said:string, random=Math.random(), agreeing=false):string{
-  if(seriousMessage(said))return "\nThis sounds serious. Drop the jokes and be genuinely kind, in one or two plain lines, without using their name.";
+  if(seriousMessage(said))return "\nThis sounds serious. Drop the jokes and be genuinely kind, in one or two plain lines, without using their name. Don't describe who or what they lost or where they are now: you never knew them. Be there for the person talking to you.";
   if(agreeing&&agreesWithHer(said))return "\nFor this reply: "+at(AGREED_ANGLES,random)+".";
   if(GREETING.test(said.trim()))return "\nThey're just saying hi. For this reply: "+at(GREETING_ANGLES,random)+". Don't say what you're up to.";
   if(asksHerTaste(said))return "\nFor this reply: give your honest pick, the first one that comes to mind, with one blunt reason.";
@@ -526,6 +543,14 @@ export function guessesGender(reply:string, context:string):boolean{
   return GENDERED.test(reply.replace(/’/g,"'"))&&!GENDERED.test(context.replace(/’/g,"'"));
 }
 /** Asks for the same line with "they": rewriting keeps the joke, where a new try usually lost it. */
+/** "Ramón said his car broke" came back as "they said their car broke": puts the name back. */
+export function keepName(before:string, after:string, names:string[]):string{
+  const low=(t:string)=>t.toLowerCase();
+  const lost=names.filter(n=>n&&low(before).includes(low(n))).sort((a,b)=>low(before).indexOf(low(a))-low(before).indexOf(low(b)));
+  if(!lost.length||lost.some(n=>low(after).includes(low(n))))return after;
+  const is:Record<string,string>={"'re":" is","’re":" is"," are":" is"," were":" was"," have":" has"," do":" does"};
+  return after.replace(/\bthey(['’]re| are| were| have| do)?\b/i,(_m,verb?:string)=>lost[0]+(verb?is[verb.toLowerCase()]??verb:""));
+}
 export const THEY_PROMPT="Change he, she, him, her, his and hers in this line to they, them and their, and fix the verbs to match (she's -> they're, he has -> they have). Change nothing else: same words, same casual lowercase. Reply with the line only.";
 /** "she's got" comes back as "they're got" now and then. */
 export function fixThey(text:string):string{

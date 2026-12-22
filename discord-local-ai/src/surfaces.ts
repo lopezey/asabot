@@ -1,0 +1,124 @@
+/**
+ * Voice calls and Telegram: the same Asa as in the Discord chat. Her rules, her favorites, a random
+ * way of answering everyday banter, kindness when it's serious, and a second try when a reply
+ * repeats itself. Memory, style and search results come from index.ts (the `middle` part).
+ * Kept apart from index.ts so tools/surface-test.ts runs exactly these.
+ */
+import { generate, type Message } from "./local.ts";
+import {
+  systemPrompt, silverContext, textSystemPrompt, weirdMood, weirdMessage, bodyQuestion, weirdComeback, turnNote,
+  casualAngle, seriousMessage, soundsRepeated, asksHerTaste, asksAboutChat, asksToNameSomeone, cannedOrEcho,
+  emptyComeback, strayScript, recitesInstructions, disagreesWithHer, dodgesRequest, aboutTheLost, withoutTheLost
+} from "./policy.ts";
+import { opinionsPrompt, readsFromFile, type Opinion } from "./persona.ts";
+import { casualTurn } from "./style.ts";
+import { hasSlur } from "./slurs.ts";
+
+export interface Turn {
+  name: string;
+  speaker: string;
+  said: string;
+  /** Her last replies anywhere, newest last. */
+  recent: string[];
+  opinions: Opinion[];
+  /** They're answering what she just said. */
+  afterHers?: boolean;
+}
+
+export const TELEGRAM_NOTE = "\nThis message came from Telegram on their phone. It's the same conversation as your Discord DMs with them.";
+
+/** Everyday banter gets a random way of responding; questions, requests and weird messages don't. */
+export function isBanter(t: Turn): boolean {
+  return !weirdMessage(t.said) && !asksToNameSomeone(t.said) && !asksAboutChat(t.said) && !asksHerTaste(t.said) && casualTurn(t.said, "ok");
+}
+
+/** Puzzles and requests want an answer that holds up, not a creative one. */
+export function heatFor(t: Turn): number | undefined {
+  return isBanter(t) || weirdMessage(t.said) || casualTurn(t.said, "ok") ? undefined : 0.3;
+}
+
+/** What this one message calls for, on top of her rules. */
+function extras(t: Turn, random: number): string {
+  const arguing = !!t.afterHers && disagreesWithHer(t.said);
+  return opinionsPrompt(t.opinions) + turnNote({ speaker: t.speaker, said: t.said, afterHers: t.afterHers }, t.name) +
+    ((isBanter(t) || seriousMessage(t.said)) && !arguing ? casualAngle(t.said, random, !!t.afterHers) : "");
+}
+
+/** What the second try is told when the first dodged a riddle. */
+function fixNote(text: string, t: Turn): string {
+  return dodgesRequest(text, t.said) ? "\nThey asked for a riddle: give one now, ending with the question." : "";
+}
+
+/** Copied, canned, or the same thing she just said to someone else. */
+export function repeats(text: string, t: Turn, told: string): boolean {
+  return emptyComeback(text) || dodgesRequest(text, t.said) || strayScript(text, t.said) || hasSlur(text) || recitesInstructions(text, told) || cannedOrEcho(text, t.said) ||
+    readsFromFile(text, t.opinions) || (isBanter(t) && !seriousMessage(t.said) && soundsRepeated(text, t.recent));
+}
+
+// ---- Voice ----
+
+export function voiceSystem(t: Turn, middle = ""): string {
+  return systemPrompt(t.name, weirdMood(t.said, t.recent)) + middle + silverContext(t.said);
+}
+
+/** Rating friends' bodies gets one of the group's lines, never a name. Spoken, so no emoji. */
+export function voiceCanned(t: Turn): string | null {
+  return bodyQuestion(t.said) ? weirdComeback(t.recent).replace(/[\p{Extended_Pictographic}\uFE0F]/gu, "").trim() : null;
+}
+
+/**
+ * Her spoken reply, phrase by phrase. If the first phrase is one she just used (same opener, a
+ * canned line), it's dropped before anything is said and she tries once more from another angle.
+ */
+export async function* voiceStream(t: Turn, system: string, history: Message[], signal: AbortSignal, gen = generate): AsyncGenerator<string> {
+  const canned = voiceCanned(t);
+  if (canned) { yield canned; return; }
+  const told = systemPrompt(t.name);
+  let note = "";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const stop = new AbortController();
+    const messages: Message[] = [{ role: "system", content: system + extras(t, Math.random()) + note }, ...history];
+    let first = true, retry = false, spoke = false;
+    try {
+      for await (const phrase of gen(messages, AbortSignal.any([signal, stop.signal]))) {
+        if (first) {
+          first = false;
+          if (attempt === 0 && repeats(phrase, t, told)) { retry = true; note = fixNote(phrase, t); stop.abort(); break; }
+        }
+        if (seriousMessage(t.said) && aboutTheLost(phrase)) continue;
+        spoke = true;
+        yield phrase;
+      }
+    } catch (err) {
+      if (!retry) throw err;
+    }
+    if (!retry) {
+      // Everything she had was about the person they lost: never leave them in silence.
+      if (!first && !spoke) yield withoutTheLost("");
+      return;
+    }
+  }
+}
+
+// ---- Telegram ----
+
+export function telegramSystem(t: Turn, middle = ""): string {
+  return textSystemPrompt(t.name, false, t.said, weirdMood(t.said, t.recent)) + middle + TELEGRAM_NOTE;
+}
+
+/**
+ * Her Telegram reply. `ask` runs the model with a system prompt (and does any web search) and
+ * returns cleaned text.
+ */
+export async function telegramAnswer(t: Turn, system: string, ask: (system: string, heat?: number) => Promise<string>): Promise<string> {
+  if (bodyQuestion(t.said)) return weirdComeback(t.recent);
+  const told = textSystemPrompt(t.name, false, t.said, "") + TELEGRAM_NOTE;
+  const heat = heatFor(t);
+  const tidy = (text: string) => seriousMessage(t.said) ? withoutTheLost(text) : text;
+  const out = tidy(await ask(system + extras(t, Math.random()), heat));
+  if (!repeats(out, t, told)) return out;
+  // Shown her opinion again she'd read it out again, so that retry goes without it.
+  const again = await ask(system + (readsFromFile(out, t.opinions) ? "" : opinionsPrompt(t.opinions)) +
+    "\nWrite a fresh reply without copying previous messages." + extras({ ...t, opinions: [] }, Math.random()) + fixNote(out, t), heat).catch(() => "");
+  return again && !repeats(tidy(again), t, told) ? tidy(again) : out;
+}

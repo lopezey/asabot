@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { downsample, upsample, rms } from "./audio.ts";
 import { health, transcribe, synthesize, generate, chatReply, warmModel, describeImage, chatTimeoutMs, promptBudget, model as activeModel, setActiveModel, listInstalledModels, type Message } from "./local.ts";
 import { shouldReply, cleanSpeech, cleanChatReply, stripBotMention, silenceMs, settleMs,
-  addressedToBot, followsUpBot, otherTags, pickOpenQuestion, stripLeadingAddress, asksToNameSomeone, turnNote, weirdMood, weirdMessage, bodyQuestion, weirdComeback, casualAngle, soundsRepeated, seriousMessage, asksHerTaste, asksAboutChat, emptyComeback, disagreesWithHer, peopleFacts, inventedReason, isOnlyName, guessesGender, friendMentioned, asksAboutFriend, friendFacts, noClue, knowsNothingOfYou, cannedOrEcho, reactsToHerPrompt, talksToHerPrompt, worthJoiningPrompt, openToAll, groupQuestion, plainlyToHer, pureReaction, emojiBack, toldToHush, hushedLine, mentioned, recitesInstructions, FIRST_PERSON_PROMPT, dropAskerName, fixThey, strayScript, THEY_PROMPT, nameOnly, moreComing, type PersonFacts, joinReactionChance, parseReactionChoice, botMayReply, splitIntoBursts, typingDelayMs, shouldChimeIn, isSkip,
+  addressedToBot, followsUpBot, otherTags, pickOpenQuestion, stripLeadingAddress, asksToNameSomeone, turnNote, weirdMood, weirdMessage, bodyQuestion, weirdComeback, casualAngle, soundsRepeated, seriousMessage, asksHerTaste, asksAboutChat, emptyComeback, disagreesWithHer, peopleFacts, inventedReason, isOnlyName, guessesGender, friendMentioned, asksAboutFriend, friendFacts, noClue, knowsNothingOfYou, cannedOrEcho, reactsToHerPrompt, talksToHerPrompt, worthJoiningPrompt, openToAll, groupQuestion, plainlyToHer, pureReaction, emojiBack, toldToHush, hushedLine, mentioned, recitesInstructions, dodgesRequest, withoutTheLost, FIRST_PERSON_PROMPT, dropAskerName, fixThey, strayScript, THEY_PROMPT, keepName, nameOnly, moreComing, type PersonFacts, joinReactionChance, parseReactionChoice, botMayReply, splitIntoBursts, typingDelayMs, shouldChimeIn, isSkip,
   spokenText, systemPrompt, textSystemPrompt, silverContext, helpText, type Mode, type Utterance } from "./policy.ts";
 import { audioReady, watchConnection } from "./connection.ts";
 import { AmphionCall } from "./amphion/call.ts";
@@ -31,6 +31,7 @@ import { profiles, profileBuildPrompt, parseProfileAnswer, sanitizeNotes, ground
 import { reactionLog, scanChannelReactions, type ReactableMessage } from "./reactlog.ts";
 import { pickRound, scoreRound, loadScores, saveScores, leaderboard } from "./whosaid.ts";
 import { butlerConfig, takeSnapshot, describeSnapshot, diffAlerts, newAlertMemory, asksAboutServer, type Snapshot } from "./butler.ts";
+import { voiceSystem, voiceStream, telegramSystem, telegramAnswer, type Turn } from "./surfaces.ts";
 import { TelegramBridge, parseLinks, type TelegramIncoming, type TelegramReply } from "./telegram.ts";
 import { currentConversation, toTurns, fitTurns, CONVERSATION_NOTE, type ChatLine } from "./conversation.ts";
 import { parseImagineIntent, generateComfyImage, planVisualRequest, extractEmbeddedImagine, asksForVisual, conversationContext, ImageCooldownError, ImageRefusedError, sexualImageRequest } from "./comfy.ts";
@@ -289,9 +290,9 @@ class Call {
     try {
       const combinedSaid=turns.map(t=>t.text).join(" ");
       const searchResults=!isTestRun&&needsWebSearch(combinedSaid)?await webSearch(combinedSaid,signal):[];
-      const sys=systemPrompt(name)+(isTestRun?"":store.memoryPromptSection(name,{said:combinedSaid})+store.stylePromptSection("voice",corpus.size<200)+(store.styleEnabled?corpus.promptSection(combinedSaid,{k:6}):""))+formatSearchContext(searchResults);
-      const messages:Message[]=[{role:"system",content:sys+silverContext(combinedSaid)},...this.memory];
-      for await(const chunk of generate(messages,signal)){
+      const turn:Turn={name,speaker:turns.at(-1)!.name,said:combinedSaid,recent:recentOwn,opinions:persona.about(combinedSaid)};
+      const sys=voiceSystem(turn,(isTestRun?"":store.memoryPromptSection(name,{said:combinedSaid})+store.stylePromptSection("voice",corpus.size<200)+(store.styleEnabled?corpus.promptSection(combinedSaid,{k:6}):""))+formatSearchContext(searchResults));
+      for await(const chunk of voiceStream(turn,sys,this.memory,signal)){
         if(signal.aborted||!this.ready)break;
         const text=cleanSpeech(chunk);if(!text||hasSlur(text))continue;
         // Synthesize only one phrase ahead while the previous one is playing.
@@ -309,6 +310,7 @@ class Call {
       await playback;
       if(said.length&&this.ready&&this.generation===ctl){
         this.memory.push({role:"assistant",content:said.join(" ")});
+        rememberOwn(said.join(" "));
       }
       if(this.generation===ctl)this.generation=undefined;
       this.schedule();
@@ -956,7 +958,8 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       // If describing failed, fall back to handing the picture itself to the vision model.
       const liveTurn:Message=visionImg&&!picture?{...storedTurn,images:[visionImg.base64]}:storedTurn;
       const learnStyle=!isTestRun&&store.styleEnabled;
-      const examples=learnStyle?corpus.examplesFor(said):{section:"",lines:[] as string[]};
+      // Asked who said what, old messages about "tonight" next to the real ones made her pick the wrong person.
+      const examples=learnStyle&&!asksAboutChat(said)?corpus.examplesFor(said):{section:"",lines:[] as string[]};
       const group=learnStyle?corpus.styleModel():undefined;
       if(group)refreshPreferences();
       const style=(group?(group.prompt()||store.stylePromptSection("text",false)):"")+store.emojiPromptHint();
@@ -1047,7 +1050,7 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       // What she was told, without the parts that quote people: those she may repeat.
       const told=textSystemPrompt(name,allowVisual,said,"")+CONVERSATION_NOTE+CHIME_NOTE;
       const recites=(text:string)=>recitesInstructions(text,told);
-      const repeats=(text:string)=>allLinesCopied(text,shownLines)||reusedWords(text,overused,said).length>0||emptyComeback(text)||strayScript(text,said)||hasSlur(text)||recites(text)||cannedOrEcho(text,said)||readsFromFile(text,opinions)||((banter||weirdMessage(said)||chimeIn)&&!seriousMessage(said)&&!asksHerTaste(said)&&soundsRepeated(text,recentOwn)); // facts, sympathy and her favorites may repeat
+      const repeats=(text:string)=>allLinesCopied(text,shownLines)||reusedWords(text,overused,said).length>0||emptyComeback(text)||dodgesRequest(text,said)||strayScript(text,said)||hasSlur(text)||recites(text)||cannedOrEcho(text,said)||readsFromFile(text,opinions)||((banter||weirdMessage(said)||chimeIn)&&!seriousMessage(said)&&!asksHerTaste(said)&&soundsRepeated(text,recentOwn)); // facts, sympathy and her favorites may repeat
       // Compare only casual drafts. Never shorten or replace a substantive answer for style.
       const compare=group && !allowVisual && !visionImg && !searchResults.length && !catchupContext &&
         banter && casualTurn(said,out) ? group : undefined;
@@ -1073,7 +1076,7 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       const neutral=async(text:string)=>{
         if(!msg.inGuild()||chimeIn||!guessesGender(text,heard)||!(naming||asksAboutChat(said)||chatNames.slice(1).some(n=>text.toLowerCase().includes(n.toLowerCase()))))return text;
         const they=cleanChatReply(await chatReply([{role:"system",content:THEY_PROMPT},{role:"user",content:text}],within(30_000),false,0).catch(()=>""));
-        return they&&!guessesGender(they,heard)&&they.length<text.length*1.5+10?fixThey(they):text;
+        return they&&!guessesGender(they,heard)&&they.length<text.length*1.5+10?keepName(text,fixThey(they),knownNames):text;
       };
       // Hearing herself talked about, she sometimes answered about some "she".
       // Same when they tag her but call her "her" ("claude lobotomized her asa").
@@ -1109,6 +1112,7 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       // Cleaning can leave nothing behind, but someone who talked to her always gets an answer.
       if(!out&&!chimeIn)out=draft||cleanChatReply(rawReply)||"lol";
       // Nothing below changes the text anymore, so this is the last word on it.
+      if(out&&seriousMessage(said))out=withoutTheLost(out);
       if(hasSlur(out)||recites(out))out=chimeIn?"":insteadOfSlur();
       if(!out||(chimeIn&&isSkip(out))){
         if(!chimeIn)console.warn("Dropped an empty or copied reply to:",said.slice(0,120));
@@ -1534,7 +1538,6 @@ function startButler(guild:Guild){
 
 // ---- Telegram ----
 
-const TELEGRAM_NOTE="\nThis message came from Telegram on their phone. It's the same conversation as your Discord DMs with them.";
 async function telegramReply(m:TelegramIncoming):Promise<TelegramReply>{
   const guild=client.guilds.cache.get(guildId!);
   const member=guild?await guild.members.fetch(m.discordUserId).catch(()=>null):null;
@@ -1565,7 +1568,6 @@ async function telegramReply(m:TelegramIncoming):Promise<TelegramReply>{
     if(asksForVisual(said)&&sexualImageRequest(said))return {text:REFUSE_LINE};
     const thread=chatThreads.get(key)?.messages||[];
     const userTurn:Message={role:"user",content:JSON.stringify({speaker,said,...(picture?{picture_they_shared:picture}:{})})};
-    if(bodyQuestion(said))return {text:weirdComeback(recentOwn)};
     const liveTurn:Message=photo&&!picture?{...userTurn,images:[photo.base64]}:userTurn;
     const imagine=parseImagineIntent(said,!!photo);
     if(imagine){
@@ -1587,15 +1589,20 @@ async function telegramReply(m:TelegramIncoming):Promise<TelegramReply>{
     const examples=learnStyle?corpus.examplesFor(said):{section:"",lines:[] as string[]};
     const group=learnStyle?corpus.styleModel():undefined;
     const style=(group?(group.prompt()||store.stylePromptSection("text",false)):"")+store.emojiPromptHint();
-    let sys=textSystemPrompt(name,false,said,weirdMood(said,recentOwn))+store.memoryPromptSection(name,{userId:m.discordUserId,speaker,dm:true,said,people:[speaker]})+await knownPeopleSection([m.discordUserId],m.discordUserId)+examples.section+formatSearchContext(searchResults)+serverInfo+style+opinionsPrompt(persona.about(said))+TELEGRAM_NOTE;
-    let raw=await chatReply([{role:"system",content:sys},...thread,liveTurn],AbortSignal.timeout(chatTimeoutMs));
-    const searchReq=raw.match(/^\s*\[\[\s*SEARCH\s*:\s*([^\]]+?)\s*\]\]\s*$/i);
-    if(searchReq&&process.env.WEB_SEARCH!=="false"){
-      sys+=formatSearchContext(await webSearch(searchReq[1].trim()))+NO_MORE_SEARCH;
-      raw=await chatReply([{role:"system",content:sys},...thread,liveTurn],AbortSignal.timeout(chatTimeoutMs));
-    }
-    let out=cleanChatReply((extractEmbeddedImagine(raw)?.cleanReply??raw).replace(/\[\[\s*SEARCH\s*:[^\]]*\]\]/gi,"")).trim()||"lol";
+    const turn:Turn={name,speaker,said,recent:recentOwn,opinions:persona.about(said),afterHers:thread.at(-1)?.role==="assistant"};
+    const sys=telegramSystem(turn,store.memoryPromptSection(name,{userId:m.discordUserId,speaker,dm:true,said,people:[speaker]})+await knownPeopleSection([m.discordUserId],m.discordUserId)+examples.section+formatSearchContext(searchResults)+serverInfo+style);
+    // Runs her model once, looking something up first if she asks to.
+    const ask=async(system:string,heat?:number)=>{
+      let raw=await chatReply([{role:"system",content:system},...thread,liveTurn],AbortSignal.timeout(chatTimeoutMs),false,heat);
+      const searchReq=raw.match(/^\s*\[\[\s*SEARCH\s*:\s*([^\]]+?)\s*\]\]\s*$/i);
+      if(searchReq&&process.env.WEB_SEARCH!=="false"){
+        raw=await chatReply([{role:"system",content:system+formatSearchContext(await webSearch(searchReq[1].trim()))+NO_MORE_SEARCH},...thread,liveTurn],AbortSignal.timeout(chatTimeoutMs),false,heat);
+      }
+      return cleanChatReply((extractEmbeddedImagine(raw)?.cleanReply??raw).replace(/\[\[\s*SEARCH\s*:[^\]]*\]\]/gi,"")).trim();
+    };
+    let out=(await telegramAnswer(turn,sys,ask))||"lol";
     if(hasSlur(out))out=insteadOfSlur();
+    rememberOwn(out);
     chatThreads.set(key,{updated:Date.now(),telegram:true,messages:[...thread,userTurn,{role:"assistant" as const,content:out}].slice(-16)});
     void maybeExtractMemoryFact(speaker,said,{userId:m.discordUserId,dm:true});
     return {text:out};

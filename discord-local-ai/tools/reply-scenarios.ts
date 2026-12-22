@@ -176,6 +176,12 @@ export const scenarios: Scenario[] = [
     steps: [
       { from: R, say: "anyone wanna play tonight" }, { from: D, say: "cant i have work at 6am" }, { from: J, say: "im down" },
       { from: K, to: "asa who said they cant play tonight" }] },
+  { name: "who said they were down", steady: true, group: "long", must: /juno/i, mustNot: /dizzy|ram[oó]n/i,
+    steps: [{ from: R, say: "anyone wanna play tonight" }, { from: D, say: "cant i have work at 6am" }, { from: J, say: "im down" },
+      { from: K, to: "asa who said they were down to play" }] },
+  { name: "who said their car broke", steady: true, group: "long", must: /ram[oó]n/i, mustNot: /dizzy|juno/i,
+    steps: [{ from: D, say: "just got mcdonalds" }, { from: R, say: "my car wont start bro" }, { from: J, say: "that sucks" },
+      { from: K, to: "asa who said their car is broken" }] },
   { name: "what did she say", steady: true, group: "long", must: /\b(?:9|nine)\b/i,
     steps: [
       { from: J, say: "ill be on at 9" }, { from: D, say: "im not playing that map again" }, { from: R, say: "lol" },
