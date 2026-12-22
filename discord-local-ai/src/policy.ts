@@ -413,6 +413,12 @@ export function whichOne(thing:string, recent:string[]=[], random=Math.random())
   return at(unused(lines,recent,l=>l),random);
 }
 
+/** "classic asa energy": she talked about herself by name. "i'm asa" is fine. */
+export function saysOwnName(text:string, botName:string):boolean{
+  const own=botName.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+  return new RegExp("\\b"+own+"\\b","iu").test(text.replace(new RegExp("\\b(?:i['’]?m|i\\s+am|it['’]?s|this\\s+is|name(?:['’]?s|\\s+is)?|call(?:ed)?(?:\\s+me)?|just|say|said|only)\\s+[\"“]?"+own+"\\b","giu"),""));
+}
+
 /** "not much just vibin" -> "not much", for when a second try says it again. */
 export function dropCanned(reply:string):string{
   const left=reply.replace(/[,\s]*(?:\b(?:i['’]?m|been)\s+)?\bjust\s+(?:vib|chill)in['’g]*(?:\s+(?:here|rn|bro|tbh|out))*(?![\p{L}])/giu,"").replace(/^[\s,.!-]+/,"").trim();
@@ -442,7 +448,7 @@ export function emptyComeback(reply:string):boolean{
  * One line about the newest message, placed last in the prompt: who she's talking to, and what a
  * reply points at. A reply to her own message is a reaction to what she said, not a question.
  */
-export function turnNote(m:{speaker:string;said:string;replyingTo?:{speaker:string;said:string};taggedIn?:boolean; overheard?:boolean; afterHers?:boolean; chat?:{speaker:string;text:string;own:boolean}[]}, botName:string):string{
+export function turnNote(m:{speaker:string;said:string;replyingTo?:{speaker:string;said:string};taggedIn?:boolean; overheard?:boolean; afterHers?:boolean; readIt?:boolean; chat?:{speaker:string;text:string;own:boolean}[]}, botName:string):string{
   const words=SHORTHAND.filter(([re])=>re.test(m.said)).map(([,meaning])=>meaning).slice(0,5);
   let out="";
   if(m.replyingTo&&m.taggedIn){
@@ -463,7 +469,7 @@ export function turnNote(m:{speaker:string;said:string;replyingTo?:{speaker:stri
       (missing?`Nothing from ${missing} is in there, so you don't know: say you didn't see ${missing} say anything. Don't guess a time, a place or a quote.`:
       "Find it there and answer with the name or the thing they're asking for, using names instead of he or she, and adding no details that aren't there. If it isn't there, say you missed it.");
   }
-  if(opinionOnNew(m.said,botName))out+="\nYou haven't looked at it yet, so you don't know what's in it.";
+  if(!m.readIt&&opinionOnNew(m.said,botName))out+="\nYou haven't looked at it yet, so you don't know what's in it.";
   if(asksForAction(m.said))out+="\nThey asked you to do it, so do it yourself right now and give the actual result. Don't tell them how to do it.";
   if(words.length)out+=`\nIn their message, ${words.join(", ")}.`;
   return out;

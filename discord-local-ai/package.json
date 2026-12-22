@@ -10,6 +10,7 @@
     "reply-test": "node --env-file-if-exists=.env tools/reply-test.ts",
     "surface-test": "node --env-file-if-exists=.env tools/surface-test.ts",
     "call-test": "node --env-file-if-exists=.env tools/call-test.ts",
+    "patch-test": "node --env-file-if-exists=.env tools/patch-test.ts",
     "speed-test": "node --env-file-if-exists=.env tools/speed-test.ts",
     "bench": "node --env-file=.env --experimental-test-module-mocks tools/bench.mjs",
     "train-style": "node --env-file=.env tools/train-style.ts",

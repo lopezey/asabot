@@ -2,7 +2,7 @@ export interface Message { role: "system" | "user" | "assistant"; content: strin
 const speech = (process.env.SPEECH_URL || ("http://127.0.0.1:"+(process.env.SPEECH_PORT || "8765"))).replace(/\/+$/,"");
 export const ollama = (process.env.OLLAMA_URL || ("http://127.0.0.1:"+(process.env.OLLAMA_PORT||11434))).replace(/\/+$/,"");
 export let model = (process.env.OLLAMA_MODEL && process.env.OLLAMA_MODEL !== "auto") ? process.env.OLLAMA_MODEL : "qwen3:4b-instruct";
-export const visionModel = process.env.VISION_MODEL || "gemma3:4b";
+export const visionModel = process.env.VISION_MODEL || "qwen3-vl:2b-instruct";
 /**
  * How long the chat model stays in memory after its last use ("20m", "24h", or -1 for always, the default). Loading
  * it again takes a minute or more on a server without a graphics card. Every call has to say it:
@@ -11,7 +11,7 @@ export const visionModel = process.env.VISION_MODEL || "gemma3:4b";
 export const keepAlive=((v?:string)=>!v?-1:/^-?\d+$/.test(v)?Number(v):v)(process.env.KEEP_ALIVE?.trim());
 /** The picture model only visits: both in memory at once is too much for a 32 GB server. */
 const visionKeepAlive="2m";
-/** Without a graphics card one picture takes 20 to 40 seconds to look at, more when the model has to load first. */
+/** Without a graphics card one picture takes 10 to 25 seconds to look at, more when the model has to load first. */
 export const pictureTimeoutMs=150_000;
 /** How many tokens fit in one prompt plus its answer. The same everywhere: Ollama reloads the model when it changes. */
 export const numCtx=Number(process.env.NUM_CTX)||4096;
@@ -137,18 +137,33 @@ export function phraseEnd(text:string){
 
 // The chat model can't see. The vision model writes a plain description, the chat
 // model answers in Asa's voice, and the description stays in the thread for follow-ups.
+/** A chat model that doesn't fit on the graphics card leaves no room there: a second one pushes it out, and loading it again takes minutes. */
+export function cardIsFull(loaded:{name:string;size?:number;size_vram?:number}[], chat=model):boolean{
+  const it=loaded.find(m=>m.name===chat||m.name===chat+":latest");
+  return !!it&&(it.size_vram??0)<(it.size??0);
+}
+async function pictureOptions():Promise<{num_gpu?:number}>{
+  if(visionModel===model)return {};
+  const loaded=await fetch(ollama+"/api/ps",{signal:AbortSignal.timeout(3000)}).then(r=>r.json()).then(d=>(d as {models?:{name:string}[]}).models||[]).catch(()=>[]);
+  return cardIsFull(loaded)?{num_gpu:0}:{};
+}
+/** Told what to look for, a small model also lists what it didn't find ("There is no arrow"). */
+export function onlyWhatsThere(description:string):string{
+  const kept=description.split(/(?<=[.!?]["”]?)\s+/).filter(s=>!/^(?:there(?:['’]s|\s+(?:is|are))\s+(?:also\s+)?no\b|no\s+\w+)|\b(?:is|are)\s+not\s+(?:depicted|visible|shown|present)\b/i.test(s));
+  return kept.join(" ")||description;
+}
 export async function describeImage(base64:string, question:string, signal:AbortSignal):Promise<string>{
   const r=await checked(ollama+"/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({model:visionModel,stream:false,keep_alive:visionModel===model?keepAlive:visionKeepAlive,
       ...(visionModel.startsWith("qwen3")?{think:false}:{}),
-      options:{temperature:0.2,num_predict:90,num_ctx:numCtx},
+      options:{temperature:0.2,num_predict:120,num_ctx:numCtx,...await pictureOptions()},
       messages:[
-        {role:"system",content:"Describe this picture for a friend who can't see it, in 1 or 2 plain sentences under 45 words: who or what is in it, "+
-          "how they look (face, hair, glasses, expression, clothes, setting), what's happening, any readable text, and any arrows, circles or inset images and what they point at. "+
-          "Be specific and blunt, no flattery, and don't guess anyone's name."},
+        {role:"system",content:"Describe this picture for a friend who can't see it, in 1 to 3 plain sentences under 60 words. Say who or what is in it and what's happening. "+
+          "A person: their face, hair, glasses, expression and clothes. Text: write out the words that matter, and who said them in a chat. An arrow or circle: what it points at. "+
+          "Mention only what is there, never what isn't. Be specific and blunt, no flattery, and don't guess anyone's name."},
         {role:"user",content:"They asked about it: "+question.slice(0,300),images:[base64]}
       ]}),
     signal:AbortSignal.any([signal,AbortSignal.timeout(pictureTimeoutMs)])});
   const data=await r.json() as {message?:{content?:string}};
-  return (data.message?.content||"").replace(/\s+/g," ").trim().slice(0,700);
+  return onlyWhatsThere((data.message?.content||"").replace(/\s+/g," ").trim()).slice(0,700);
 }

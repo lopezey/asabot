@@ -10,7 +10,7 @@
     <img src="https://img.shields.io/badge/Python-3.11-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.11" />
     <img src="https://img.shields.io/badge/.NET-8_Tray_App-512BD4?style=flat-square&logo=dotnet&logoColor=white" alt=".NET 8" />
     <img src="https://img.shields.io/badge/Docker-GHCR_CPU_%26_GPU-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker" />
-    <img src="https://img.shields.io/badge/Tests-143_Passing-2ea44f?style=flat-square" alt="143 Tests Passing" />
+    <img src="https://img.shields.io/badge/Tests-150_Passing-2ea44f?style=flat-square" alt="150 Tests Passing" />
   </p>
 
   <p>
@@ -32,7 +32,7 @@
 | **Real-Time Voice Calls** | `Discord Opus → faster-whisper STT → Ollama LLM → Kokoro / LuxTTS → 48 kHz Discord` with barge-in interruption and per-speaker tracking. |
 | **Full-Duplex Bridge** | Optional `VOICE_BACKEND=amphion` 20 ms streaming WebSocket adapter for [AmphionLive-1.0](discord-local-ai/AMPHION.md) with 48-tap sinc resampling and echo suppression. |
 | **@Asa Chat & DMs** | Tag `@Asa` in any text channel, reply to threads, or DM directly with per-channel memory, typing indicators, and natural multi-message bursts. |
-| **Vision & Voice Notes** | Understands attached screenshots/images via `gemma3:4b` and transcribes/replies to Discord `.ogg` voice messages in Asa's voice. |
+| **Vision & Voice Notes** | Understands attached screenshots/images via `qwen3-vl:2b-instruct` and transcribes/replies to Discord `.ogg` voice messages in Asa's voice. |
 | **Image & Meme Gen** | Supports local **ComfyUI (SDXL)** on GPU, local **SD-Turbo** (`/imagine` endpoint), or zero-CPU **Pollinations**, with Impact meme captions overlaid locally via Pillow. |
 | **Live Web + Wiki Search** | Queries Bing RSS, Google News RSS, Steam News, and Wikipedia—and extracts readable text from wiki pages so answers stay current across any franchise. |
 | **Group Style Learning** | Auto-scans channel history into a TF-IDF phrasing corpus (`corpus.jsonl`) and style profile (`store.json`) to mirror your server's cadence, slang, and emoji rate. |
@@ -54,7 +54,7 @@
 flowchart LR
     D["Discord Voice & Chat"] --> B["Node.js Bot (src/index.ts)"]
     B -->|Opus / PCM| S["Python Speech Server (Whisper + Kokoro / LuxTTS)"]
-    B -->|Chat / Vision| O["Ollama (qwen3 + gemma3:4b)"]
+    B -->|Chat / Vision| O["Ollama (qwen3 + qwen3-vl:2b-instruct)"]
     B -->|Search / Wiki| W["Live Search (Bing, GNews, Steam, Wiki)"]
     B -->|Images / Memes| I["ComfyUI SDXL / SD-Turbo / Pollinations + Pillow"]
     B -->|Style & Facts| M["Adaptive Corpus & Memory (data/)"]
@@ -92,7 +92,7 @@ flowchart LR
 │   ├── launcher/             # .NET 8 Windows tray app (Asa.csproj, Program.cs, asa.ico)
 │   ├── tools/                # Style training, backfill, meme captioning & voice ref scripts
 │   ├── Dockerfile            # Single-container Linux image (:cpu & :latest)
-│   └── tests/                # 143 automated unit & integration tests
+│   └── tests/                # 150 automated unit & integration tests
 ├── docker-compose.yml        # Multi-service Docker Compose setup
 ├── Start Asa.cmd             # Windows direct launcher
 ├── Train Asa.cmd             # Launch local style trainer UI

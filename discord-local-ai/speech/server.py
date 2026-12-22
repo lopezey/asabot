@@ -41,7 +41,7 @@ def main():
         model = "base.en"
     # Without it her name came out as "a side" or "a sound" three times out of four.
     bot = (os.getenv("BOT_NAME") or "Asa").strip()
-    heard_before = f"{bot} is in the call. Hey {bot}, what's up?"
+    heard_before = f"Yo {bot}, what's good? Hey {bot}."
     whisper = WhisperModel(model, device="cpu", compute_type="int8",
                            cpu_threads=min(8, os.cpu_count() or 4))
     print("Loading Kokoro...", flush=True)
@@ -147,7 +147,7 @@ def main():
                     samples = np.frombuffer(data, dtype="<i2").astype(np.float32) / 32768
                     with stt_lock:
                         segments, _ = whisper.transcribe(samples, language="en",
-                            beam_size=1, temperature=0.0, without_timestamps=True,
+                            beam_size=5, temperature=0.0, without_timestamps=True,
                             initial_prompt=heard_before,
                             vad_filter=True, condition_on_previous_text=False)
                         text = " ".join(s.text.strip() for s in segments).strip()

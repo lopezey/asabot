@@ -2,7 +2,7 @@ import {spawn, spawnSync, type ChildProcess} from "node:child_process";
 import {existsSync} from "node:fs";
 import {setTimeout as delay} from "node:timers/promises";
 import {detectHardwareProfile} from "./hardware.ts";
-import {health,listInstalledModels,model,ollama,setActiveModel,warmModel} from "./local.ts";
+import {health,listInstalledModels,model,ollama,setActiveModel,visionModel,warmModel} from "./local.ts";
 
 // Only the Discord client needs the token. Keep it out of local model processes.
 const {DISCORD_TOKEN,DISCORD_GUILD_ID,AMPHION_API_KEY,...env}=process.env;
@@ -38,7 +38,8 @@ async function ensureService(name:string,url:string,command:string,args:string[]
   console.log("Starting "+name+"...");
   const isOllama=command.toLowerCase().endsWith("ollama.exe")||command.endsWith("/ollama")||command==="ollama";
   // Ollama keeps prompts it has read in RAM, up to 8 GB on top of the model. Hers are small: 1 GB is plenty.
-  const child=spawn(command,args,{env:isOllama?{LLAMA_ARG_CACHE_RAM:"1024",...extraEnv,OLLAMA_HOST:new URL(ollama).host,OLLAMA_VULKAN:"1"}:extraEnv,stdio:"inherit",windowsHide:true});
+  // 600 is how much detail of a picture it looks at: a screenshot took 46 seconds without a graphics card, now 11.
+  const child=spawn(command,args,{env:isOllama?{LLAMA_ARG_CACHE_RAM:"1024",LLAMA_ARG_IMAGE_MAX_TOKENS:"600",...extraEnv,OLLAMA_HOST:new URL(ollama).host,OLLAMA_VULKAN:"1"}:extraEnv,stdio:"inherit",windowsHide:true});
   children.push(child);
   child.on("error",()=>{console.error("Could not start "+name+". Check the installation.");process.exit(1)});
   for(let i=0;i<300;i++){
@@ -56,7 +57,7 @@ async function ensureModelPulled(target:string){
   const r=await fetch(ollama+"/api/pull",{
     method:"POST",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({model:target,stream:false}),
-    signal:AbortSignal.timeout(600000)
+    signal:AbortSignal.timeout(1_800_000)
   });
   if(!r.ok) throw Error("Failed to pull "+target+" ("+r.status+")");
 }
@@ -87,6 +88,9 @@ try{
     console.log("Local AI and speech ready. Connecting to Discord. Press Ctrl+C to stop.");
   }
   await import("./index.ts");
+  // She can talk without it, so it downloads once she's online.
+  if(env.VOICE_BACKEND!=="amphion"&&visionModel!==model)
+    void ensureModelPulled(visionModel).catch(err=>console.error("Couldn't download the picture model "+visionModel+", so she can't see pictures yet:",(err as Error).message));
   if(process.exitCode) process.exit(1);
 }catch(err){
   console.error("Startup failed:",(err as Error).message);

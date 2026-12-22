@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { downsample, upsample, rms } from "./audio.ts";
 import { health, transcribe, synthesize, generate, chatReply, warmModel, unloadModel, primePrompt, describeImage, pictureTimeoutMs, chatTimeoutMs, promptBudget, model as activeModel, setActiveModel, listInstalledModels, type Message } from "./local.ts";
 import { shouldReply, cleanSpeech, cleanChatReply, stripBotMention, silenceMs, settleMs,
-  addressedToBot, followsUpBot, otherTags, pickOpenQuestion, stripLeadingAddress, asksToNameSomeone, turnNote, weirdMood, weirdMessage, bodyQuestion, weirdComeback, casualAngle, soundsRepeated, seriousMessage, asksHerTaste, asksAboutChat, emptyComeback, disagreesWithHer, peopleFacts, inventedReason, isOnlyName, guessesGender, friendMentioned, asksAboutFriend, friendFacts, noClue, knowsNothingOfYou, cannedOrEcho, reactsToHerPrompt, talksToHerPrompt, worthJoiningPrompt, openToAll, groupQuestion, plainlyToHer, pureReaction, emojiBack, toldToHush, hushedLine, mentioned, recitesInstructions, dodgesRequest, tagsPeople, opinionOnNew, dropCanned, withoutTheLost, FIRST_PERSON_PROMPT, dropAskerName, fixThey, strayScript, THEY_PROMPT, keepName, nameOnly, moreComing, type PersonFacts, joinReactionChance, parseReactionChoice, botMayReply, splitIntoBursts, typingDelayMs, shouldChimeIn, isSkip,
+  addressedToBot, followsUpBot, otherTags, pickOpenQuestion, stripLeadingAddress, asksToNameSomeone, turnNote, weirdMood, weirdMessage, bodyQuestion, weirdComeback, casualAngle, soundsRepeated, seriousMessage, asksHerTaste, asksAboutChat, emptyComeback, disagreesWithHer, peopleFacts, inventedReason, isOnlyName, guessesGender, friendMentioned, asksAboutFriend, friendFacts, noClue, knowsNothingOfYou, cannedOrEcho, reactsToHerPrompt, talksToHerPrompt, worthJoiningPrompt, openToAll, groupQuestion, plainlyToHer, pureReaction, emojiBack, toldToHush, hushedLine, mentioned, recitesInstructions, dodgesRequest, tagsPeople, opinionOnNew, dropCanned, saysOwnName, withoutTheLost, FIRST_PERSON_PROMPT, dropAskerName, fixThey, strayScript, THEY_PROMPT, keepName, nameOnly, moreComing, type PersonFacts, joinReactionChance, parseReactionChoice, botMayReply, splitIntoBursts, typingDelayMs, shouldChimeIn, isSkip,
   spokenText, systemPrompt, textSystemPrompt, silverContext, helpText, type Mode, type Utterance } from "./policy.ts";
 import { audioReady, watchConnection } from "./connection.ts";
 import { AmphionCall } from "./amphion/call.ts";
@@ -31,7 +31,8 @@ import { profiles, profileBuildPrompt, parseProfileAnswer, sanitizeNotes, ground
 import { reactionLog, scanChannelReactions, type ReactableMessage } from "./reactlog.ts";
 import { pickRound, scoreRound, loadScores, saveScores, leaderboard } from "./whosaid.ts";
 import { butlerConfig, takeSnapshot, describeSnapshot, diffAlerts, newAlertMemory, asksAboutServer, type Snapshot } from "./butler.ts";
-import { voiceSystem, voiceStream, asksWhich, telegramSystem, telegramAnswer, type Turn } from "./surfaces.ts";
+import { patchPrompt, patchOfWhat } from "./patches.ts";
+import { voiceSystem, voiceStream, asksWhich, notesFor, telegramSystem, telegramAnswer, type Turn } from "./surfaces.ts";
 import { TelegramBridge, parseLinks, type TelegramIncoming, type TelegramReply } from "./telegram.ts";
 import { currentConversation, toTurns, fitTurns, CONVERSATION_NOTE, type ChatLine } from "./conversation.ts";
 import { parseImagineIntent, generateComfyImage, planVisualRequest, extractEmbeddedImagine, asksForVisual, conversationContext, ImageCooldownError, ImageRefusedError, sexualImageRequest } from "./comfy.ts";
@@ -290,8 +291,9 @@ class Call {
     try {
       const combinedSaid=turns.map(t=>t.text).join(" ");
       const chat=this.memory.slice(0,-1).map(m=>m.content);
-      const searchResults=!isTestRun&&!opinionOnNew(combinedSaid,name)&&needsWebSearch(combinedSaid)?await webSearch(combinedSaid,signal):[];
-      const turn:Turn={name,speaker:turns.at(-1)!.name,said:combinedSaid,recent:recentOwn,opinions:persona.about(combinedSaid),chat};
+      const notes=isTestRun?undefined:await notesFor(combinedSaid,name,chat,signal);
+      const searchResults=!isTestRun&&notes===undefined&&!opinionOnNew(combinedSaid,name)&&needsWebSearch(combinedSaid)?await webSearch(combinedSaid,signal):[];
+      const turn:Turn={name,speaker:turns.at(-1)!.name,said:combinedSaid,recent:recentOwn,opinions:persona.about(combinedSaid),chat,notes};
       const sys=voiceSystem(turn,(isTestRun?"":store.memoryPromptSection(name,{said:combinedSaid})+(store.styleEnabled?corpus.promptSection(combinedSaid,{k:6}):""))+formatSearchContext(searchResults),
         isTestRun?"":store.stylePromptSection("voice",corpus.size<200));
       for await(const chunk of voiceStream(turn,sys,this.memory,signal)){
@@ -972,8 +974,10 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       // Her own taste, her friends and what was said in here aren't on the web.
       const knownNames=[...new Set([...others.map(l=>l.speaker),...[...memberNames.values()].map(m=>m.name),
         ...(msg.guild??client.guilds.cache.get(guildId!))?.members.cache.filter(m=>!m.user.bot).map(m=>m.displayName)??[]])].filter(Boolean);
-      const somethingNew=!chimeIn&&!fromBot&&!visionImg&&!replyingTo&&opinionOnNew(said,name);
-      const lookItUp=!somethingNew&&!asksHerTaste(said)&&!asksAboutChat(said)&&!friendMentioned(said,knownNames);
+      const somethingNew=!chimeIn&&!fromBot&&!visionImg&&!replyingTo&&(opinionOnNew(said,name)||patchOfWhat(said));
+      const notes=isTestRun||serverInfo||chimeIn||fromBot||visionImg||asksAboutChat(said)||friendMentioned(said,knownNames)?undefined:
+        await notesFor(said,name,history.map(m=>m.content));
+      const lookItUp=notes===undefined&&!somethingNew&&!asksHerTaste(said)&&!asksAboutChat(said)&&!friendMentioned(said,knownNames);
       const searchResults=!isTestRun&&!serverInfo&&lookItUp&&needsWebSearch(said)?await webSearch(said):[];
       const now=Date.now();
       for(const [key,thread] of chatThreads){
@@ -1012,13 +1016,13 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       const sys=textSystemPrompt(name,allowVisual,said+" "+(replyingTo&&replyingTo.speaker!==name?replyingTo.said:""),
           weirdMood(said+" "+(bareReplying?.said||""),recentOwn),style+(group?preferences.prompt():"")+(history.length?CONVERSATION_NOTE:""))+
         (isTestRun?"":store.memoryPromptSection(name,{userId:msg.author.id,speaker,dm:!msg.inGuild(),said:said+" "+(replyingTo?.said||""),people:chatNames}))+known+(naming?peopleFacts(people):"")+(about?friendFacts(about,speaker):"")+examples.section+
-        formatSearchContext(searchResults)+serverInfo+catchupContext+silverContext(said,replyingTo?.said)+
+        formatSearchContext(searchResults)+(notes?patchPrompt(notes,said):"")+serverInfo+catchupContext+silverContext(said,replyingTo?.said)+
         opinionsPrompt(opinions)+(chimeIn?CHIME_NOTE:"")+
-        (chimeIn?(groupQuestion(said)?`\n${speaker} asked the group: "${said.slice(0,200)}". Answer it with one real, specific pick or opinion of yours.`:""):turnNote({speaker,said,replyingTo,taggedIn:!!bareReplying,afterHers,overheard:batch?.overheard,chat:conversation},name));
+        (chimeIn?(groupQuestion(said)?`\n${speaker} asked the group: "${said.slice(0,200)}". Answer it with one real, specific pick or opinion of yours.`:""):turnNote({speaker,said,replyingTo,taggedIn:!!bareReplying,afterHers,overheard:batch?.overheard,chat:conversation,readIt:!!notes},name));
       // Everyday banter gets a random way of responding; real questions and lookups are left alone.
       // "the new patch": which game, or she hasn't seen it. Left to the model she made up what changed.
-      const vague=somethingNew?asksWhich({name,speaker,said,recent:recentOwn,opinions:[],chat:history.map(m=>m.content)}):null;
-      const banter=!vague&&!chimeIn&&!allowVisual&&!visionImg&&!serverInfo&&!searchResults.length&&!catchupContext&&!bareReplying&&
+      const vague=somethingNew||notes!==undefined?asksWhich({name,speaker,said,recent:recentOwn,opinions:[],chat:history.map(m=>m.content),notes}):null;
+      const banter=!vague&&!notes&&!chimeIn&&!allowVisual&&!visionImg&&!serverInfo&&!searchResults.length&&!catchupContext&&!bareReplying&&
         !weirdMessage(said)&&!asksToNameSomeone(said)&&!asksAboutChat(said)&&!about&&casualTurn(said,"ok");
 
       // Words she keeps reusing across recent replies ("chopped" every time): tell her to give them a rest.
@@ -1078,7 +1082,7 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       // What she was told, without the parts that quote people: those she may repeat.
       const told=textSystemPrompt(name,allowVisual,said,"")+CONVERSATION_NOTE+CHIME_NOTE;
       const recites=(text:string)=>recitesInstructions(text,told);
-      const repeats=(text:string)=>allLinesCopied(text,shownLines)||reusedWords(text,overused,said).length>0||emptyComeback(text)||dodgesRequest(text,said)||tagsPeople(text,said)||strayScript(text,said)||hasSlur(text)||recites(text)||cannedOrEcho(text,said)||readsFromFile(text,opinions)||((banter||weirdMessage(said)||chimeIn)&&!seriousMessage(said)&&!asksHerTaste(said)&&soundsRepeated(text,recentOwn)); // facts, sympathy and her favorites may repeat
+      const repeats=(text:string)=>allLinesCopied(text,shownLines)||reusedWords(text,overused,said).length>0||emptyComeback(text)||dodgesRequest(text,said)||tagsPeople(text,said)||strayScript(text,said)||hasSlur(text)||recites(text)||cannedOrEcho(text,said)||saysOwnName(text,name)||readsFromFile(text,opinions)||((banter||weirdMessage(said)||chimeIn)&&!seriousMessage(said)&&!asksHerTaste(said)&&soundsRepeated(text,recentOwn)); // facts, sympathy and her favorites may repeat
       // Compare only casual drafts. Never shorten or replace a substantive answer for style.
       const compare=group && !allowVisual && !visionImg && !searchResults.length && !catchupContext &&
         banter && casualTurn(said,out) ? group : undefined;
@@ -1616,12 +1620,13 @@ async function telegramReply(m:TelegramIncoming):Promise<TelegramReply>{
     }
     const serverInfo=await serverContextFor(said,m.discordUserId);
     const chat=thread.map(m=>m.content);
-    const searchResults=!serverInfo&&!opinionOnNew(said,name)&&!asksHerTaste(said)&&!asksAboutChat(said)&&needsWebSearch(said)?await webSearch(said):[];
+    const notes=serverInfo||asksAboutChat(said)?undefined:await notesFor(said,name,chat);
+    const searchResults=!serverInfo&&notes===undefined&&!opinionOnNew(said,name)&&!asksHerTaste(said)&&!asksAboutChat(said)&&needsWebSearch(said)?await webSearch(said):[];
     const learnStyle=store.styleEnabled;
     const examples=learnStyle?corpus.examplesFor(said):{section:"",lines:[] as string[]};
     const group=learnStyle?corpus.styleModel():undefined;
     const style=(group?(group.prompt()||store.stylePromptSection("text",false)):"")+store.emojiPromptHint();
-    const turn:Turn={name,speaker,said,recent:recentOwn,opinions:persona.about(said),afterHers:thread.at(-1)?.role==="assistant",chat};
+    const turn:Turn={name,speaker,said,recent:recentOwn,opinions:persona.about(said),afterHers:thread.at(-1)?.role==="assistant",chat,notes};
     const sys=telegramSystem(turn,store.memoryPromptSection(name,{userId:m.discordUserId,speaker,dm:true,said,people:[speaker]})+await knownPeopleSection([m.discordUserId],m.discordUserId)+examples.section+formatSearchContext(searchResults)+serverInfo,style);
     // Runs her model once, looking something up first if she asks to.
     const ask=async(system:string,heat?:number)=>{

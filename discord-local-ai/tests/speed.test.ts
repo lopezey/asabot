@@ -34,3 +34,18 @@ test("her rules never show her an @name, and a row of tags gets redone", () => {
   assert.ok(!tagsPeople("@Dizzy rainbow dash", "who is the tightest pony?"));
   assert.ok(!tagsPeople("@Dizzy @kev get on", "asa tag everyone"));
 });
+
+test("a picture's description only says what's in it", async () => {
+  const { onlyWhatsThere } = await import("../src/local.ts");
+  assert.equal(onlyWhatsThere('A chat. Kev says "bro who left the oven on." There is no arrow or circle in the image.'), 'A chat. Kev says "bro who left the oven on."');
+  assert.equal(onlyWhatsThere("A red square. The person is not depicted, and there is no arrow."), "A red square.");
+  assert.equal(onlyWhatsThere("There is no text here."), "There is no text here.");
+});
+
+test("the picture model stays off a graphics card the chat model already fills", async () => {
+  const { cardIsFull } = await import("../src/local.ts");
+  assert.ok(cardIsFull([{ name: "big", size: 16016956454, size_vram: 15820327484 }], "big"));
+  assert.ok(cardIsFull([{ name: "big", size: 18, size_vram: 0 }], "big"));
+  assert.ok(!cardIsFull([{ name: "big:latest", size: 5, size_vram: 5 }], "big"));
+  assert.ok(!cardIsFull([], "big"));
+});

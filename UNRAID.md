@@ -45,6 +45,8 @@ On a server without a graphics card, the slow part is loading the model: about a
 
 If other containers start running out of memory, set `KEEP_ALIVE` to `20m`: the model then leaves RAM after 20 quiet minutes, and the first message after that waits for it to load. If you installed her before this setting existed, add it as a Variable.
 
+Pictures take her about 10 to 20 seconds. They use a small second model, `qwen3-vl:2b-instruct`, which she downloads by herself (about 2 GB) the first time she starts and which needs about 2 GB of RAM while in use. If you set `VISION_MODEL` to `gemma3:4b` before, remove it: that one is about half as fast and needs twice the RAM.
+
 ## Her opinions
 
 Her favorites and hot takes are in `/mnt/user/appdata/asa-local-ai/data/persona.txt`, created the first time she starts. One per line, what brings it up and then what she thinks:

@@ -9,11 +9,12 @@ import {
   systemPrompt, silverContext, textSystemPrompt, weirdMood, weirdMessage, bodyQuestion, weirdComeback, turnNote,
   casualAngle, seriousMessage, soundsRepeated, asksHerTaste, asksAboutChat, asksToNameSomeone, cannedOrEcho,
   emptyComeback, strayScript, recitesInstructions, disagreesWithHer, dodgesRequest, aboutTheLost, someoneDied, withoutTheLost,
-  unnamedThing, opinionOnNew, lineNaming, haventSeen, whichOne, dropCanned
+  unnamedThing, opinionOnNew, lineNaming, haventSeen, whichOne, dropCanned, saysOwnName
 } from "./policy.ts";
 import { opinionsPrompt, readsFromFile, type Opinion } from "./persona.ts";
 import { casualTurn } from "./style.ts";
 import { hasSlur } from "./slurs.ts";
+import { asksAboutPatch, patchCanned, patchOfWhat, patchNotes, patchPrompt, type PatchNotes } from "./patches.ts";
 
 export interface Turn {
   name: string;
@@ -26,24 +27,26 @@ export interface Turn {
   afterHers?: boolean;
   /** What was said before this. */
   chat?: string[];
+  /** The patch notes they're asking about, once looked up; null when there are none. */
+  notes?: PatchNotes | null;
 }
 
 export const TELEGRAM_NOTE = "\nThis message came from Telegram on their phone. It's the same conversation as your Discord DMs with them.";
 
 /** Everyday banter gets a random way of responding; questions, requests and weird messages don't. */
 export function isBanter(t: Turn): boolean {
-  return !weirdMessage(t.said) && !asksToNameSomeone(t.said) && !asksAboutChat(t.said) && !asksHerTaste(t.said) && casualTurn(t.said, "ok");
+  return !t.notes && !weirdMessage(t.said) && !asksToNameSomeone(t.said) && !asksAboutChat(t.said) && !asksHerTaste(t.said) && casualTurn(t.said, "ok");
 }
 
 /** Puzzles and requests want an answer that holds up, not a creative one. */
 export function heatFor(t: Turn): number | undefined {
-  return isBanter(t) || weirdMessage(t.said) || casualTurn(t.said, "ok") ? undefined : 0.3;
+  return t.notes ? 0.3 : isBanter(t) || weirdMessage(t.said) || casualTurn(t.said, "ok") ? undefined : 0.3;
 }
 
 /** What this one message calls for, on top of her rules. */
 function extras(t: Turn, random: number): string {
   const arguing = !!t.afterHers && disagreesWithHer(t.said);
-  return opinionsPrompt(t.opinions) + turnNote({ speaker: t.speaker, said: t.said, afterHers: t.afterHers }, t.name) +
+  return opinionsPrompt(t.opinions) + turnNote({ speaker: t.speaker, said: t.said, afterHers: t.afterHers, readIt: !!t.notes }, t.name) +
     ((isBanter(t) || seriousMessage(t.said)) && !arguing ? casualAngle(t.said, random, !!t.afterHers) : "");
 }
 
@@ -54,22 +57,33 @@ function fixNote(text: string, t: Turn): string {
 
 /** Copied, canned, or the same thing she just said to someone else. */
 export function repeats(text: string, t: Turn, told: string): boolean {
-  return emptyComeback(text) || dodgesRequest(text, t.said) || strayScript(text, t.said) || hasSlur(text) || recitesInstructions(text, told) || cannedOrEcho(text, t.said) ||
+  return emptyComeback(text) || dodgesRequest(text, t.said) || strayScript(text, t.said) || hasSlur(text) || recitesInstructions(text, told) || cannedOrEcho(text, t.said) || saysOwnName(text, t.name) ||
     readsFromFile(text, t.opinions) || (isBanter(t) && !seriousMessage(t.said) && soundsRepeated(text, t.recent));
+}
+
+/** The notes of the patch they're asking about: undefined when it isn't about a patch, null when there are none to read. */
+export async function notesFor(said: string, name: string, chat: string[], signal?: AbortSignal): Promise<PatchNotes | null | undefined> {
+  const thing = unnamedThing(said, name) || (patchOfWhat(said) ? "patch" : null);
+  if (!asksAboutPatch(said) && !(thing && /^(?:patch|update)/.test(thing))) return undefined;
+  const line = thing ? lineNaming(chat) : null;
+  if (thing && !line) return undefined; // she asks which game
+  return patchNotes(said, line, signal);
 }
 
 /** "the new patch": she asks which game, or says she hasn't seen it, instead of making something up. */
 export function asksWhich(t: Turn): string | null {
-  const thing = unnamedThing(t.said, t.name);
+  const thing = unnamedThing(t.said, t.name) || (patchOfWhat(t.said) ? "patch" : null);
   if (thing && !lineNaming(t.chat || [])) return whichOne(thing, t.recent);
-  return opinionOnNew(t.said, t.name) ? haventSeen(t.said, t.recent) : null;
+  if (t.notes) return patchCanned(t.notes, t.said);
+  if (opinionOnNew(t.said, t.name)) return haventSeen(t.said, t.recent);
+  return t.notes === null ? patchCanned(null, t.said) : null;
 }
 
 // ---- Voice ----
 
 /** `fixed` is what stays the same between messages, so it can be read once. */
 export function voiceSystem(t: Turn, middle = "", fixed = ""): string {
-  return systemPrompt(t.name, weirdMood(t.said, t.recent), fixed) + middle + silverContext(t.said);
+  return systemPrompt(t.name, weirdMood(t.said, t.recent), fixed) + middle + (t.notes ? patchPrompt(t.notes, t.said) : "") + silverContext(t.said);
 }
 
 /** Answers that don't need the model. Rating friends' bodies gets one of the group's lines, never a name. Spoken, so no emoji. */
@@ -119,7 +133,7 @@ export async function* voiceStream(t: Turn, system: string, history: Message[], 
 // ---- Telegram ----
 
 export function telegramSystem(t: Turn, middle = "", fixed = ""): string {
-  return textSystemPrompt(t.name, false, t.said, weirdMood(t.said, t.recent), fixed + TELEGRAM_NOTE) + middle;
+  return textSystemPrompt(t.name, false, t.said, weirdMood(t.said, t.recent), fixed + TELEGRAM_NOTE) + middle + (t.notes ? patchPrompt(t.notes, t.said) : "");
 }
 
 /**
