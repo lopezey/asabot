@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { downsample, upsample, rms } from "./audio.ts";
 import { health, transcribe, synthesize, generate, chatReply, warmModel, describeImage, chatTimeoutMs, promptBudget, model as activeModel, setActiveModel, listInstalledModels, type Message } from "./local.ts";
 import { shouldReply, cleanSpeech, cleanChatReply, stripBotMention, silenceMs, settleMs,
-  addressedToBot, followsUpBot, otherTags, pickOpenQuestion, stripLeadingAddress, asksToNameSomeone, turnNote, weirdMood, weirdMessage, bodyQuestion, weirdComeback, casualAngle, soundsRepeated, seriousMessage, asksHerTaste, asksAboutChat, emptyComeback, peopleFacts, inventedReason, isOnlyName, guessesGender, friendMentioned, asksAboutFriend, friendFacts, noClue, knowsNothingOfYou, cannedOrEcho, reactsToHerPrompt, talksToHerPrompt, worthJoiningPrompt, openToAll, groupQuestion, plainlyToHer, pureReaction, emojiBack, toldToHush, hushedLine, mentioned, recitesInstructions, dropAskerName, fixThey, strayScript, THEY_PROMPT, nameOnly, moreComing, type PersonFacts, joinReactionChance, parseReactionChoice, botMayReply, splitIntoBursts, typingDelayMs, shouldChimeIn, isSkip,
+  addressedToBot, followsUpBot, otherTags, pickOpenQuestion, stripLeadingAddress, asksToNameSomeone, turnNote, weirdMood, weirdMessage, bodyQuestion, weirdComeback, casualAngle, soundsRepeated, seriousMessage, asksHerTaste, asksAboutChat, emptyComeback, disagreesWithHer, peopleFacts, inventedReason, isOnlyName, guessesGender, friendMentioned, asksAboutFriend, friendFacts, noClue, knowsNothingOfYou, cannedOrEcho, reactsToHerPrompt, talksToHerPrompt, worthJoiningPrompt, openToAll, groupQuestion, plainlyToHer, pureReaction, emojiBack, toldToHush, hushedLine, mentioned, recitesInstructions, FIRST_PERSON_PROMPT, dropAskerName, fixThey, strayScript, THEY_PROMPT, nameOnly, moreComing, type PersonFacts, joinReactionChance, parseReactionChoice, botMayReply, splitIntoBursts, typingDelayMs, shouldChimeIn, isSkip,
   spokenText, systemPrompt, textSystemPrompt, silverContext, helpText, type Mode, type Utterance } from "./policy.ts";
 import { audioReady, watchConnection } from "./connection.ts";
 import { AmphionCall } from "./amphion/call.ts";
@@ -995,11 +995,15 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       const overused=overusedWords(ownEarlier.slice(-5));
       const baseSys=sys+(overused.length?`\nWords you've been overusing in your last replies (don't use them this time unless they bring them up): ${overused.join(", ")}.`:"");
       const toHer=afterHers||replyingTo?.speaker===name;
-      const replySys=baseSys+(banter?casualAngle(said,Math.random(),toHer):"");
+      // Someone saying she's wrong gets a reason, not a random angle.
+      const arguing=toHer&&disagreesWithHer(said);
+      const replySys=baseSys+(banter&&!arguing?casualAngle(said,Math.random(),toHer):"");
       // The oldest lines go first when a long chat and a web search don't both fit.
       const prompt=(system:string):Message[]=>[{role:"system",content:system},...fitTurns(history,system,liveTurn.content,promptBudget),liveTurn];
       // Looking something up in the chat isn't the time to be creative.
-      const heat=asksAboutChat(said)?0:undefined;
+      // Puzzles and requests want an answer that holds up, not a creative one.
+      const task=!banter&&!chimeIn&&!naming&&!about&&!weirdMessage(said)&&!casualTurn(said,"ok");
+      const heat=asksAboutChat(said)?0:task?0.3:undefined;
       // Asked about a friend she has nothing on: no point asking the model to admit it.
       const nothingOn=about&&!about.said.length&&!about.notes.length;
       let rawReply=nothingOn?(about.name===speaker?knowsNothingOfYou(recentOwn):noClue(about.name,recentOwn)):
@@ -1055,7 +1059,7 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
           "Rephrase your last draft in this group's everyday wording. Keep its meaning, subject and facts. Answer in one natural line. Return only the new message.";
         const retryMessages:Message[]=repeated?
           // Shown her opinion again she'd read it out again, so that retry goes without it.
-          prompt((readsFromFile(out,opinions)?baseSys.replace(opinionsPrompt(opinions),""):baseSys)+"\n"+feedback+(banter?casualAngle(said,Math.random(),toHer):"")):
+          prompt((readsFromFile(out,opinions)?baseSys.replace(opinionsPrompt(opinions),""):baseSys)+"\n"+feedback+(banter&&!arguing?casualAngle(said,Math.random(),toHer):"")):
           [...prompt(replySys),{role:"assistant",content:out},{role:"user",content:feedback}];
         const retry=await chatReply(retryMessages,within(repeated?chatTimeoutMs:15000)).catch(()=>"");
         const retryText=cleanChatReply(extractEmbeddedImagine(retry)?.cleanReply??retry);
@@ -1071,6 +1075,11 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
         const they=cleanChatReply(await chatReply([{role:"system",content:THEY_PROMPT},{role:"user",content:text}],within(30_000),false,0).catch(()=>""));
         return they&&!guessesGender(they,heard)&&they.length<text.length*1.5+10?fixThey(they):text;
       };
+      // Hearing herself talked about, she sometimes answered about some "she".
+      if(batch?.overheard&&/\b(?:she|her|she['’]s|herself)\b/i.test(out)){
+        const me=cleanChatReply(await chatReply([{role:"system",content:FIRST_PERSON_PROMPT},{role:"user",content:out}],within(30_000),false,0).catch(()=>""));
+        if(me&&!/\b(?:she|her|she['’]s|herself)\b/i.test(me)&&me.length<out.length*1.5+10)out=me;
+      }
       out=await neutral(out);
       // Picking a friend is where she made things up, so that answer gets checked against what's
       // known. A second bad one becomes just the name.

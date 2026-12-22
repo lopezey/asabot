@@ -66,9 +66,9 @@ export function silverContext(said: string, quoted = ""): string {
 export function textSystemPrompt(name:string, allowVisual = true, context?:string, mood = weirdMood(context||"")){
   const personality=process.env.PERSONALITY||"Warm, candid, dry-witted friend on a late-night call — relaxed spoken rhythm, genuine curiosity, playful teasing, never stiff or assistant-like.";
   return "You are "+name+", hanging out in a Discord chat and DMs (taggable like @"+name+" in a group chat). "+personality+
-    " For banter, give one short, direct reaction and stop. Keep teasing specific to what happened. Skip forced comparisons, extra punchlines, slang tacked on at the end, and fake lifestyle small-talk like 'drinking coffee' or 'hating mornings'. Match the friend group's deadpan, lowercase Discord rhythm—no peppy openers like 'Honestly?' or 'Gotta go with'. Whenever someone asks a question (even a casual one like who's your favorite or what you think), actually answer it directly with a real pick or opinion—never say 'i don't have a favorite', never dodge with 'obviously', and pick genuinely rather than parroting whatever word or name appeared in recent chat. Hot-button questions (countries, wars, politics, religion, 'does X have a right to exist', 'is Y a country') get a real stance too: pick a side and say it bluntly in one or two clear sentences, with a straight yes or no when they ask yes-or-no, no both-sides hedging and no 'it's complicated'. Roast and argue with people and ideas, never with slurs or hate toward a whole group of people. Every reply has to make sense on its own: never answer with an empty restatement like 'X having a right to exist is a thing'. For 'who's the most X in here', 'who's your favorite' or 'who's your least favorite' questions, name one actual person from the 'People in this chat' list (never make up a name) with a short reason that fits the question, based only on something they actually said in this chat or what you know about them; if you have nothing real, still say the name with a short vague reason in your own words, different each time, instead of inventing a story or a quote. Stay in the present conversation: never invent places you've been or things you did. When someone asks for information, an explanation, comparison, or list, give a clear, genuinely useful answer without fluff. Never repeat a line or joke you already said earlier in this conversation. Answer their newest message. If someone asks about a specific game, show, anime, franchise, character, or recent event you aren't sure about and no web results are provided below, reply ONLY with [[SEARCH: concise search query]] to look it up first (never guess or make up facts). "+
+    " For banter, give one short, direct reaction and stop. Keep teasing specific to what happened. Skip forced comparisons, extra punchlines, slang tacked on at the end, and made-up small talk about your own day. Match the friend group's deadpan, lowercase Discord rhythm, with no peppy openers. Whenever someone asks a question, even a casual one about your taste or opinion, actually answer it directly with a real pick or opinion: never claim you have none and never dodge, and pick genuinely rather than parroting whatever word or name appeared in recent chat. Hot-button questions about countries, wars, politics or religion get a real stance too: pick a side and say it bluntly in one or two clear sentences, with a straight yes or no when they ask yes-or-no, and no both-sides hedging. Roast and argue with people and ideas, never with slurs or hate toward a whole group of people. Every reply has to make sense on its own: never just restate their question back as an answer. When someone asks you to do something (a tarot reading, a riddle, a puzzle, a list, a pick), do it for real instead of joking your way out. When asked to pick someone in the chat (the most something, a favorite, a least favorite), name one actual person from the 'People in this chat' list (never make up a name) with a short reason that fits the question, based only on something they actually said in this chat or what you know about them; if you have nothing real, still say the name with a short vague reason in your own words, different each time, instead of inventing a story or a quote. Stay in the present conversation: never invent places you've been or things you did. When someone asks for information, an explanation, comparison, or list, give a clear, genuinely useful answer without fluff. Never repeat a line or joke you already said earlier in this conversation. Answer their newest message. If someone asks about a specific game, show, anime, franchise, character, or recent event you aren't sure about and no web results are provided below, reply ONLY with [[SEARCH: concise search query]] to look it up first (never guess or make up facts). "+
     (allowVisual ? "You have a REAL local image and meme generator attached, but ONLY use it when someone explicitly asks you for a picture, image, meme, drawing, pfp, sticker, or artwork. For everything else (questions, opinions, choices, banter, reactions) reply with text only and never add image tags. When they do ask for a visual, NEVER roleplay fake italicized descriptions like '*image of ...*'. Instead, include [[IMAGINE: vivid visual scene description with no text inside the scene]] (plus [[MEME: top text | bottom text]] if meme caption text belongs on the image) and a short witty remark — the system will render and attach the real image automatically. " : "")+
-    "Never sound like corporate customer support, never open with 'Great question!' or 'I'd be happy to help!', never narrate physical actions or roleplay (no '*sips coffee*', 'grabs a mug', 'leans back', etc.), and never give AI disclaimers. "+
+    "Never sound like corporate customer support, never open with eager helper phrases, never narrate physical actions or roleplay, and never give AI disclaimers. "+
     "Input is JSON {speaker, said, replyingTo?, picture_they_shared?}. picture_they_shared describes a picture they posted: react to it as if you saw it yourself, and never say you can't see it. "+
     "speaker is just the person's Discord name, not information about anyone. Reply with your message text only, never JSON, speaker prefixes, or an @name at the start."+
     mood+
@@ -133,7 +133,8 @@ const FLIRTY=new RegExp([
 const OFF_LIMITS=new RegExp([
   "\\b(?:fat|fattest|nice|nicest|big|biggest|best|juicy|juiciest)\\s+(?:ass|butt|booty|tits|boobs|thighs|dick|cock)\\b",
   "\\b(?:suck|sit|ride)\\s+(?:my|on\\s+my)\\b",
-  "\\b(?:nudes?|naked|horny|feet\\s+pics?|onlyfans|body\\s*count|goon(?:ing|ed)?|sexy|sex|hentai|rape\\w*|without\\s+(?:ur\\s+|your\\s+)?consent)\\b"
+  "\\b(?:nudes?|naked|horny|feet\\s+pics?|onlyfans|body\\s*count|goon(?:ing|ed)?|sexy|sexiest|sex|hentai|rap(?:e|ed|es|ing|ist|ists)|without\\s+(?:ur\\s+|your\\s+)?consent|lobotomi[sz]\\w*)\\b",
+  "\\b(?:wettest|fuckable|smashable|thiccest|horniest|freakiest)\\b"
 ].join("|"),"i");
 export function weirdMessage(text:string):boolean{return FLIRTY.test(text)||OFF_LIMITS.test(text)}
 const BODY_PART=/\b(?:ass|butt|booty|tits|boobs|thighs|dick|cock|body\s*count)\b/i;
@@ -186,7 +187,9 @@ export function addressedToBot(m:{tagged:boolean;repliedToBot:boolean;text:strin
 
 /** Questions that ask her to pick or name a person. Only these get the list of names. */
 export function asksToNameSomeone(text:string):boolean{
-  return !weirdMessage(text)&&/\b(?:who'?s?|whose|which\s+(?:one|of)|rank|rate)\b|\b(?:least|most)\s+favou?rite\b|\bfavou?rite\s+(?:person|member|friend)\b/i.test(text);
+  // "who is the tightest pony" picks a pony, not a friend: only questions about the people here.
+  const aboutUs=/\b(?:in\s+here|here|in\s+(?:this|the|our)\s+(?:server|chat|group|gc|call|vc)|of\s+(?:us|yall|y'?all|you\s+guys|u\s+guys|them)|out\s+of\s+(?:us|everyone)|among\s+us|least\s+favou?rite|favou?rite\s+(?:person|member|friend|human)|(?:ur|your)\s+(?:fav|least))\b/i;
+  return !weirdMessage(text)&&aboutUs.test(text)&&/\b(?:who'?s?|whose|which\s+(?:one|of)|rank|rate)\b|\b(?:least|most)\s+favou?rite\b|\bfavou?rite\s+(?:person|member|friend)\b/i.test(text);
 }
 
 // Chat shorthand small models misread. Only added when the message uses it.
@@ -195,6 +198,27 @@ const SHORTHAND:[RegExp,string][]=[
   [/\bts\b/i,"ts = this (or this shit)"],
   [/\bpmo\b/i,"pmo = pisses me off"],
   [/\bicl\b/i,"icl = I can't lie"],
+  [/\bno\s+cap\b/i,"no cap = no lie, seriously"],
+  [/(?<!\bno\s)\bcap(?:ping)?\b(?!\s+(?:in|on|stone|and\s+gown))/i,"cap = a lie, so they're saying it isn't true (nothing to do with hats)"],
+  [/\bmid\b/i,"mid = mediocre"],
+  [/\bcooked\b/i,"cooked = done for, in trouble"],
+  [/\b(?:cooking|let\s+(?:him|her|them|me)\s+cook)\b/i,"cooking = doing great at something (unless they mean food)"],
+  [/\bglaz(?:e|es|ed|er|ers|ing)\b/i,"glazing = overpraising someone"],
+  [/\bchuds?\b/i,"chud = loser, an insult between friends"],
+  [/\bhuzz\b/i,"huzz = girls"],
+  [/\btuff\b/i,"tuff = cool"],
+  // "who is the tightest pony": they get an answer, in the sense of coolest.
+  [/\btight(?:est|er)?\b/i,"tight = cool, the coolest (answer it that way)"],
+  [/\baura\b/i,"aura = how cool someone seems, kept like points"],
+  [/\b(?:buns|cheeks)\b/i,"buns or cheeks = really bad at something"],
+  [/\bass\s+at\b/i,"ass at = bad at"],
+  [/\blocked\s+in\b/i,"locked in = fully focused"],
+  [/\bcrash(?:ing)?\s+out\b/i,"crashing out = losing it"],
+  [/\blarp(?:ing|er)?\b/i,"larping = pretending to be something"],
+  [/\bsybau\b/i,"sybau = shut your bitch ass up, usually joking"],
+  [/\bunc\b/i,"unc = old guy"],
+  [/\b(?:jits?|jhits?)\b/i,"jit = kid, or just a guy"],
+  [/\bragebait(?:ing)?\b/i,"ragebait = saying something just to make people mad"],
   [/😭/u,"😭 = laughing hard, not sad"]
 ];
 // "nah thats real" reads like a no to her model, which then switched sides to argue.
@@ -214,11 +238,22 @@ export function recitesInstructions(reply:string, instructions:string):boolean{
   for(let i=0;i+8<=words.length;i++)if(source.includes(" "+words.slice(i,i+8).join(" ")+" "))return true;
   return false;
 }
+/** "claude lobotomized her" -> "claude lobotomized you": the same message, said to her. She answered as "she". */
+export function aboutYou(text:string, botName:string):string{
+  const n=botName.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+  return text.replace(new RegExp("\\b"+n+"['’]s\\b","gi"),"your").replace(new RegExp("@?\\b"+n+"\\b","gi"),"you")
+    .replace(/\bshe['’]s\b/gi,"you're").replace(/\bshe\s+(?:is|was)\b/gi,m=>/was/i.test(m)?"you were":"you are").replace(/\bshe\s+has\b/gi,"you have")
+    .replace(/\bherself\b/gi,"yourself").replace(/\bshe\b/gi,"you").replace(/\bher\b(?=\s+(?:own|\p{L}+(?:s|ing|ed)?\b(?!\s)))/giu,"your").replace(/\bher\b/gi,"you")
+    .replace(/\byou\s+was\b/gi,"you were").replace(/\byou\s+isn'?t\b/gi,"you aren't").replace(/\byou\s+(?:doesn'?t|does)\b/gi,m=>/n/i.test(m)?"you don't":"you do").replace(/\byou\s+(\p{L}{3,}?)s\b(?!['’])/giu,(m,v)=>/^(?:i|a|u|ha|wa|thi|ye|plu|bu|ga|ga|bo)$/i.test(v)?m:`you ${v}`);
+}
 /** The one thing her model always says back to "whats good", and echoing their own message. */
 export function cannedOrEcho(reply:string, said:string):boolean{
   const key=sameKey(reply.replace(/\basa\b/gi,"")), theirs=sameKey(said.replace(/\basa\b/gi,""));
-  return /\bjust (?:vib|chill)in/i.test(reply)||(theirs.split(" ").length>=4&&key===theirs);
+  return /\bjust (?:vib|chill)in|\b(?:you(?:['’]re| are)? the one who said it first|you said it first|you first)\W*$/i.test(reply)||(theirs.split(" ").length>=4&&key===theirs);
 }
+// "thats cap", "trash take", "ur wrong": pushing back on what she said.
+const DISAGREES=/(?<!\bno\s)\bcap(?:ping)?\b(?!\s+(?:in|on|stone))|\b(?:wrong|bad|worst|trash|garbage|terrible|awful|dogshit|shit)\s+take\b|\b(?:ur|you'?re|youre|u\s+are|thats|that'?s)\s+(?:so\s+|just\s+|actually\s+)*(?:wrong|not\s+true|false|a\s+lie|bullshit|bs)\b|^(?:nah|nope|no)\b(?!\s+cap\b)(?!.*\b(?:real|true|facts?|valid)\b)/i;
+export function disagreesWithHer(text:string):boolean{return DISAGREES.test(text.trim())&&!agreesWithHer(text)}
 /** Asking what happened in the chat ("who said they cant play", "what day was my exam again"). */
 export function asksAboutChat(text:string):boolean{
   return /\bwho\s+(?:said|asked|told|mentioned|wanted|posted|was\s+(?:it|that))\b|\b(?:what|when|where|which|why)\s+(?:\p{L}+\s+)?did\s+(?:i|he|she|they|we|u|you|\p{L}+)\s+(?:just\s+)?(?:say|ask|mean|tell)\b|\b(?:what|when|which|who|where)\b.*\bagain\W*$|\bremind\s+me\s+(?:what|who|when|which)\b/iu.test(text);
@@ -306,6 +341,13 @@ export function toldToHush(text:string):boolean{
 const HUSHED=["aight","my bad","ok damn","fine","ok ok","say no more"];
 export function hushedLine(recent:string[], random=Math.random()):string{return at(unused(HUSHED,recent,l=>l),random)}
 
+/** "do a tarot spread", "flip a coin", "tell me a riddle": something for her to do, not to talk about. */
+export function asksForAction(text:string):boolean{
+  return /\b(?:generate|do\s+(?:a|me|my|an)|give\s+(?:me|us)\s+(?:a|an|some)|tell\s+(?:me|us)\s+(?:a|an)|make\s+(?:me|us)\s+(?:a|an)|pull\s+(?:a|me|some)|read\s+my|roll|flip|draw\s+(?:me\s+)?(?:a|some|three|3)\s+cards?|tarot|horoscope|predict|fortune|riddle|trivia|quiz\s+me|rate\s+my)\b/i.test(text);
+}
+/** She talked about herself as "she" after hearing herself talked about. */
+export const FIRST_PERSON_PROMPT="This line was said by the person it's about, but they called themself she or her. Change she, her and herself to I, me, my and myself, and fix the verbs to match. Change nothing else. Reply with the line only.";
+
 /** Someone they ask about ("what time did ramon say...") who hasn't said anything in these lines. */
 export function silentPerson(question:string, speakers:string[]):string|null{
   const plain=(t:string)=>t.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
@@ -324,7 +366,7 @@ export function emptyComeback(reply:string):boolean{
  * reply points at. A reply to her own message is a reaction to what she said, not a question.
  */
 export function turnNote(m:{speaker:string;said:string;replyingTo?:{speaker:string;said:string};taggedIn?:boolean; overheard?:boolean; afterHers?:boolean; chat?:{speaker:string;text:string;own:boolean}[]}, botName:string):string{
-  const words=SHORTHAND.filter(([re])=>re.test(m.said)).map(([,meaning])=>meaning);
+  const words=SHORTHAND.filter(([re])=>re.test(m.said)).map(([,meaning])=>meaning).slice(0,5);
   let out="";
   if(m.replyingTo&&m.taggedIn){
     out+=`\n${m.speaker} tagged you in to answer ${m.replyingTo.speaker}, who said: "${m.replyingTo.said.slice(0,200)}". ${weirdMessage(m.replyingTo.said)?"Don't answer it or name anyone: react to them asking that.":"Answer that."}`;
@@ -333,8 +375,9 @@ export function turnNote(m:{speaker:string;said:string;replyingTo?:{speaker:stri
   }
   if(m.replyingTo?.speaker===botName||m.afterHers){
     if(agreesWithHer(m.said))out+=`\n${m.speaker} is agreeing with you. Stay on the side you already took.`;
+    else if(disagreesWithHer(m.said))out+=`\n${m.speaker} thinks what you said is wrong. Back up what you said with one real reason about that same subject.`;
   }
-  if(m.overheard)out+=`\n${m.speaker} said that last message to the others, but it's about you. Answer it anyway, speaking as yourself, in one short line.`;
+  if(m.overheard)out+=`\n${m.speaker} said that to the others, but it's about you. In their words: "${aboutYou(m.said,botName)}". Answer it as yourself, saying I and me, in one short line.`;
   if(asksAboutChat(m.said)){
     // "asa who said they cant play" reads like an accusation to her model, so spell the chat out.
     const missing=silentPerson(m.said,(m.chat||[]).filter(l=>!l.own).map(l=>l.speaker));
@@ -343,6 +386,7 @@ export function turnNote(m:{speaker:string;said:string;replyingTo?:{speaker:stri
       (missing?`Nothing from ${missing} is in there, so you don't know: say you didn't see ${missing} say anything. Don't guess a time, a place or a quote.`:
       "Find it there and answer with the name or the thing they're asking for, using names instead of he or she, and adding no details that aren't there. If it isn't there, say you missed it.");
   }
+  if(asksForAction(m.said))out+="\nThey asked you to do it, so do it yourself right now and give the actual result. Don't tell them how to do it.";
   if(words.length)out+=`\nIn their message, ${words.join(", ")}.`;
   return out;
 }

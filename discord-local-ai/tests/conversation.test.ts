@@ -60,6 +60,11 @@ test("agreement, questions about the chat and empty comebacks are recognized", a
   assert.equal(silentPerson("what time did ramon say he was getting on", ["juno", "dizzy"]), "ramon");
   assert.equal(silentPerson("what did ramon say", ["Ramón", "dizzy"]), null);
   for (const t of ["who said they cant play", "what did they say", "what did i just say"]) assert.equal(silentPerson(t, ["juno"]), null, t);
+  const { disagreesWithHer } = await import("../src/policy.ts");
+  for (const t of ["nah thats cap", "ur capping", "worst take ive seen", "thats not true", "nah", "youre wrong asa"]) assert.ok(disagreesWithHer(t), t);
+  for (const t of ["nah thats real", "no cap", "bust a cap in him", "cap on the bottle", "same", "so true"]) assert.ok(!disagreesWithHer(t), t);
+  assert.match(turnNote({ speaker: "kev", said: "nah thats cap", afterHers: true }, "Asa"), /Back up what you said.*[\s\S]*cap = a lie/);
+  assert.doesNotMatch(turnNote({ speaker: "kev", said: "no cap that was good" }, "Asa"), /= a lie/);
   const agree = turnNote({ speaker: "Ramón", said: "nah thats real", afterHers: true }, "Asa");
   assert.match(agree, /agreeing with you. Stay on the side/);
   assert.equal(turnNote({ speaker: "Ramón", said: "nah thats real" }, "Asa"), "", "only when it's about what she said");

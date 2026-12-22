@@ -193,8 +193,9 @@ export function styleScore(model:GroupStyle, prefs:Preferences, said:string, ans
 }
 
 export function casualTurn(said:string, reply:string) {
-  return !!reply.trim() && reply.length<=260 && said.length<=320 &&
+  // A long setup ("There is a red triangle. To the left...") is a puzzle, not chat.
+  return !!reply.trim() && reply.length<=260 && said.length<=320 && said.trim().split(/\s+/).length<=22 &&
     !/https?:|<@|```|^\s*(?:[-*]|\d+[.)])\s|\bSKIP\b/im.test(reply) &&
-    !/\b(?:explain|describe|list|compare|summary|summarize|translate|verbatim|repeat|quote|exactly|rewrite|write|calculate|steps|guide|tutorial|recipe|instructions|code|sources|research|define)\b/i.test(said) &&
+    !/\b(?:explain|describe|list|compare|summary|summarize|translate|verbatim|repeat|quote|exactly|rewrite|write|calculate|steps|guide|tutorial|recipe|instructions|code|sources|research|define|generate|create|make\s+(?:me|us|a)|give\s+(?:me|us)|tell\s+(?:me|us)\s+(?:a|an|about|how|what|why)|do\s+(?:a|me|my)|roll|flip|predict|tarot|horoscope|riddle|puzzle|story|poem|rap|song|joke|fact|quiz|trivia|translate|spell|count|convert|solve|figure\s+out|which\s+(?:one|shape|color|number)|how\s+many|how\s+much)\b/i.test(said) &&
     !/^(?:how (?:do|can|to|does)|what (?:does|is|are)|who (?:is|was)|why (?:is|does))\b/i.test(said.trim());
 }

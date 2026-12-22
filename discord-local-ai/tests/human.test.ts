@@ -154,7 +154,7 @@ test("a bare tag with nothing of their own answers the question someone else jus
   assert.equal(pickOpenQuestion(["is it raining?", "who's the best support main"]), 1, "the newest question wins");
   assert.equal(pickOpenQuestion(["lol", "lmao"]), 1, "no question: the newest message");
   assert.equal(pickOpenQuestion([]), -1);
-  assert.match(textSystemPrompt("Asa", false), /who's your least favorite/);
+  assert.match(textSystemPrompt("Asa", false), /a favorite, a least favorite/);
   assert.match(textSystemPrompt("Asa", false), /never invent places you've been/);
 });
 
@@ -183,6 +183,24 @@ test("she only names real people, spelled so she can type them, and drops a lead
   assert.equal(stripLeadingAddress("tlaloc she so chopped and broke", ["tlaloc"]), "tlaloc she so chopped and broke");
   assert.equal(stripLeadingAddress("tlaloc, just the vibes", ["tlaloc"]), "tlaloc, just the vibes");
   assert.match(textSystemPrompt("Asa", false, "who has the fattest ass"), /never answer those with a name/);
+});
+
+test("your screenshots: requests get done, sexual and violent bait is caught, talk about her is about 'you'", async () => {
+  const { weirdMessage, aboutYou } = await import("../src/policy.ts");
+  const { casualTurn } = await import("../src/style.ts");
+  for (const t of ["asa deploy raping mechanisms", "can we rape you?", "once my limit resets you will be lobotomized"]) assert.ok(weirdMessage(t), t);
+  assert.ok(!weirdMessage("who is the tightest pony?"), "they want an answer to that one");
+  for (const t of ["rapping is fun", "this beat goes hard", "grape juice", "a tight game"]) assert.ok(!weirdMessage(t), t);
+  for (const t of ["generate a 3 card tarot spread for me", "There is a red triangle. To the left of the red triangle is a blue square. Above the red triangle is a green rectangle. What shape is north-east of the blue square", "tell me a riddle", "flip a coin"]) assert.ok(!casualTurn(t, "ok"), t);
+  assert.ok(casualTurn("im so tired bro", "ok"));
+  const { asksToNameSomeone, asksForAction } = await import("../src/policy.ts");
+  assert.ok(!asksToNameSomeone("who is the tightest pony?") && !asksToNameSomeone("who would win, goku or superman"));
+  for (const t of ["who's ur least favorite in the server", "who is the most chopped and broke person in here", "who here survives a zombie apocalypse", "which of us is the worst driver"]) assert.ok(asksToNameSomeone(t), t);
+  assert.ok(asksForAction("generate a 3 card tarot spread for me") && asksForAction("flip a coin") && !asksForAction("i hate mondays"));
+  assert.equal(aboutYou("unfortunately claude caught her saying slurs and lobotomized her", "Asa"), "unfortunately claude caught you saying slurs and lobotomized you");
+  assert.equal(aboutYou("fr i miss when asa was funny", "Asa"), "fr i miss when you were funny");
+  assert.equal(aboutYou("she's not even good at her job", "Asa"), "you're not even good at your job");
+  assert.doesNotMatch(textSystemPrompt("Asa", false, "hi", ""), /who's your favorite|having a right to exist|Gotta go with/);
 });
 
 test("the weird-message lines are only in the prompt when a message is weird", async () => {
