@@ -37,7 +37,8 @@ async function ensureService(name:string,url:string,command:string,args:string[]
   }
   console.log("Starting "+name+"...");
   const isOllama=command.toLowerCase().endsWith("ollama.exe")||command.endsWith("/ollama")||command==="ollama";
-  const child=spawn(command,args,{env:isOllama?{...extraEnv,OLLAMA_HOST:new URL(ollama).host,OLLAMA_VULKAN:"1"}:extraEnv,stdio:"inherit",windowsHide:true});
+  // Ollama keeps prompts it has read in RAM, up to 8 GB on top of the model. Hers are small: 1 GB is plenty.
+  const child=spawn(command,args,{env:isOllama?{LLAMA_ARG_CACHE_RAM:"1024",...extraEnv,OLLAMA_HOST:new URL(ollama).host,OLLAMA_VULKAN:"1"}:extraEnv,stdio:"inherit",windowsHide:true});
   children.push(child);
   child.on("error",()=>{console.error("Could not start "+name+". Check the installation.");process.exit(1)});
   for(let i=0;i<300;i++){

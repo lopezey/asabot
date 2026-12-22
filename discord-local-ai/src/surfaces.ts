@@ -57,8 +57,9 @@ export function repeats(text: string, t: Turn, told: string): boolean {
 
 // ---- Voice ----
 
-export function voiceSystem(t: Turn, middle = ""): string {
-  return systemPrompt(t.name, weirdMood(t.said, t.recent)) + middle + silverContext(t.said);
+/** `fixed` is what stays the same between messages, so it can be read once. */
+export function voiceSystem(t: Turn, middle = "", fixed = ""): string {
+  return systemPrompt(t.name, weirdMood(t.said, t.recent), fixed) + middle + silverContext(t.said);
 }
 
 /** Rating friends' bodies gets one of the group's lines, never a name. Spoken, so no emoji. */
@@ -102,8 +103,8 @@ export async function* voiceStream(t: Turn, system: string, history: Message[], 
 
 // ---- Telegram ----
 
-export function telegramSystem(t: Turn, middle = ""): string {
-  return textSystemPrompt(t.name, false, t.said, weirdMood(t.said, t.recent)) + middle + TELEGRAM_NOTE;
+export function telegramSystem(t: Turn, middle = "", fixed = ""): string {
+  return textSystemPrompt(t.name, false, t.said, weirdMood(t.said, t.recent), fixed + TELEGRAM_NOTE) + middle;
 }
 
 /**

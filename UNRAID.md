@@ -39,6 +39,12 @@ All optional. Set them in Asa's **Edit** screen. If you installed her before the
 
 Alerts: a disk at 50 °C or hotter (`BUTLER_DISK_TEMP_C`), 90 % full or more (`BUTLER_DISK_FULL_PCT`), a disk leaving `DISK_OK` or gaining errors, a parity check starting or finishing, and a container crashing, stuck restarting, unhealthy or coming back. Each problem is reported once until it clears.
 
+## Speed
+
+On a server without a graphics card, the slow part is loading the model: about a minute for `qwen3:30b`. So she keeps it in RAM all the time, about 19 GB for that one.
+
+If other containers start running out of memory, set `KEEP_ALIVE` to `20m`: the model then leaves RAM after 20 quiet minutes, and the first message after that waits for it to load. If you installed her before this setting existed, add it as a Variable.
+
 ## Her opinions
 
 Her favorites and hot takes are in `/mnt/user/appdata/asa-local-ai/data/persona.txt`, created the first time she starts. One per line, what brings it up and then what she thinks:

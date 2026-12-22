@@ -3,7 +3,14 @@ const speech = (process.env.SPEECH_URL || ("http://127.0.0.1:"+(process.env.SPEE
 export const ollama = (process.env.OLLAMA_URL || ("http://127.0.0.1:"+(process.env.OLLAMA_PORT||11434))).replace(/\/+$/,"");
 export let model = (process.env.OLLAMA_MODEL && process.env.OLLAMA_MODEL !== "auto") ? process.env.OLLAMA_MODEL : "qwen3:4b-instruct";
 export const visionModel = process.env.VISION_MODEL || "gemma3:4b";
-const keepAlive="20m";
+/**
+ * How long the chat model stays in memory after its last use ("20m", "24h", or -1 for always, the default). Loading
+ * it again takes a minute or more on a server without a graphics card. Every call has to say it:
+ * one that doesn't puts Ollama back to 5 minutes.
+ */
+export const keepAlive=((v?:string)=>!v?-1:/^-?\d+$/.test(v)?Number(v):v)(process.env.KEEP_ALIVE?.trim());
+/** The picture model only visits: both in memory at once is too much for a 32 GB server. */
+const visionKeepAlive="2m";
 /** How many tokens fit in one prompt plus its answer. The same everywhere: Ollama reloads the model when it changes. */
 export const numCtx=Number(process.env.NUM_CTX)||4096;
 const REPLY_TOKENS=360;
@@ -26,6 +33,11 @@ export async function health() {
   const installed=await listInstalledModels();
   if(!installed.some(x=>x===model || x===model+":latest")) throw Error("Run ollama pull "+model);
   return result;
+}
+/** Frees a model that's no longer in use, which would otherwise stay loaded for good. */
+export async function unloadModel(old:string){
+  await checked(ollama+"/api/generate",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({model:old,keep_alive:0}),signal:AbortSignal.timeout(30000)});
 }
 export async function warmModel(){
   const r=await checked(ollama+"/api/generate",{method:"POST",headers:{"Content-Type":"application/json"},
@@ -84,7 +96,7 @@ export async function chatReply(messages:Message[], signal:AbortSignal, training
   const targetModel=hasImages?visionModel:model;
   const payload=(m:string)=>JSON.stringify({model:m,messages,stream:false,
     ...(m.startsWith("qwen3")?{think:false}:{}),
-    keep_alive:keepAlive,
+    keep_alive:m===model?keepAlive:visionKeepAlive,
     options:training
       ? {seed:Math.floor(Math.random()*2147483647),temperature:0.87,top_p:0.93,repeat_penalty:1.08,num_predict:180,num_ctx:numCtx}
       : {temperature,top_p:0.9,repeat_penalty:1.08,num_predict:maxTokens,num_ctx:numCtx}});
@@ -118,7 +130,7 @@ export function phraseEnd(text:string){
 // model answers in Asa's voice, and the description stays in the thread for follow-ups.
 export async function describeImage(base64:string, question:string, signal:AbortSignal):Promise<string>{
   const r=await checked(ollama+"/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({model:visionModel,stream:false,keep_alive:keepAlive,
+    body:JSON.stringify({model:visionModel,stream:false,keep_alive:visionModel===model?keepAlive:visionKeepAlive,
       ...(visionModel.startsWith("qwen3")?{think:false}:{}),
       options:{temperature:0.2,num_predict:90,num_ctx:numCtx},
       messages:[
