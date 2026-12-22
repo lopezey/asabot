@@ -519,11 +519,13 @@ export function casualAngle(said:string, random=Math.random(), agreeing=false):s
   return "\nFor this reply: "+at(open?PICK_ANGLES:question?QUESTION_ANGLES:STATEMENT_ANGLES,random)+". Keep it fitting what they said, don't open with a stock phrase, and don't bring up anything they did before unless it's in the chat.";
 }
 /** True when a reply is the same as one of her recent ones, or opens with the same three words. */
-export function soundsRepeated(reply:string, recent:string[]):boolean{
+/** `older`: lines from further back, where only the very same line counts. */
+export function soundsRepeated(reply:string, recent:string[], older:string[]=[]):boolean{
   const key=sameKey(reply);
   if(!key)return false;
   const opener=(k:string)=>k.split(" ").slice(0,3).join(" ");
   const long=key.split(" ").length>3;
+  if(key.includes(" ")&&older.some(r=>sameKey(r)===key))return true;
   return recent.some(r=>{const k=sameKey(r);return k===key||(long&&k.split(" ").length>3&&opener(k)===opener(key))});
 }
 
@@ -755,7 +757,7 @@ export function helpText(botName:string, opts:{owner?:boolean; voiceBridge?:bool
     "- DM her for a one-on-one chat. Voice notes and pictures work too.",
     "- Ask for a picture or meme in plain words (\"draw a frog in a hoodie\"), or send a picture and ask her to restyle it.",
     "- Tell her \"remember that ...\" and she'll keep it in mind.",
-    "- \"remind me at 8 to queue\", \"in 20 min\", \"every monday at 9\". Ask \"what are my reminders\" or tell her to cancel one.",
+    "- \"remind me at 8 to queue\", \"in 20 min\", \"every monday at 9\". Ask \"what are my reminders\" or tell her to cancel one. In another time zone? Tell her \"my time zone is pacific\".",
     "- Tell her your birthday in the server and she'll post something that day.",
     "",
     "**Commands**",

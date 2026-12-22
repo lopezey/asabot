@@ -18,6 +18,8 @@ export interface PatchNotes {
   url?: string;
   /** Only a line or two on its own: a hotfix nobody needs to be told about. */
   tiny?: boolean;
+  /** The game's own news, not patch notes: it says what's new, not what was nerfed. */
+  news?: boolean;
 }
 
 // "any updates on dinner" isn't about a game, so "update" needs a "new" or "latest" with it, or a game we know.
@@ -134,6 +136,15 @@ async function fromPage(game: string, signal: AbortSignal): Promise<PatchNotes |
   return { game: { valorant: "Valorant", overwatch: "Overwatch" }[game] || "League of Legends", title: title || game + " patch notes", date, text, url };
 }
 
+/**
+ * What Fortnite shows on its own news screen, from an open API for it. Epic's site, where the patch
+ * notes are, doesn't let programs read it.
+ */
+async function fortnite(sig: AbortSignal): Promise<PatchNotes | null> {
+  const { data } = JSON.parse(await get("https://fortnite-api.com/v2/news/br", sig, { "User-Agent": "AsaBot/1.0", Accept: "application/json" })) as { data?: { date?: string; motds?: { title?: string; body?: string; hidden?: boolean }[] | null } };
+  const text = (data?.motds || []).filter(m => !m.hidden && m.title && m.body).map(m => plain(`${m.title}: ${m.body}`)).join("\n");
+  return text ? { game: "Fortnite", title: "the news in the game", date: (data!.date || "").slice(0, 10), text, news: true } : null;
+}
 /** From the notes Mojang's own launcher shows. Real releases only, not the weekly test versions. */
 async function minecraft(sig: AbortSignal): Promise<PatchNotes | null> {
   const base = "https://launchercontent.mojang.com/v2/";
@@ -147,15 +158,21 @@ async function minecraft(sig: AbortSignal): Promise<PatchNotes | null> {
 }
 /** The newest patch of the first of these that is a game with notes she can read. */
 async function lookUp(guesses: string[], sig: AbortSignal): Promise<PatchNotes | null> {
+  if (guesses.some(g => /^fortnite\b/.test(g))) return fortnite(sig);
   if (guesses.some(g => /^minecraft(?:\s+java(?:\s+edition)?)?$/.test(g))) return minecraft(sig);
   const page = guesses.find(g => PAGES[g]);
   if (page) return fromPage(page, sig);
   const apps = await Promise.all(guesses.map(async g => {
     const store = JSON.parse(await get("https://store.steampowered.com/api/storesearch/?l=english&cc=US&term=" + encodeURIComponent(g), sig));
     return pickSteamApp(store, g);
-  }).map(p => p.catch(() => null)));
-  const app = apps.find(Boolean);
-  if (!app) return null;
+  }).map(p => p.catch((err: Error) => err)));
+  const app = apps.find(a => a && !(a instanceof Error)) as { id: number; name: string } | undefined;
+  if (!app) {
+    // Steam not answering isn't the same as no such game.
+    const failed = apps.find(a => a instanceof Error);
+    if (failed) throw failed;
+    return null;
+  }
   const news = JSON.parse(await get(`https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/?appid=${app.id}&count=8&maxlength=0&format=json&feeds=steam_community_announcements`, sig));
   const notes = newestPatch(app.name, news.appnews?.newsitems || []);
   return notes?.url ? { ...notes, url: `https://store.steampowered.com/news/app/${app.id}/view/${notes.url}` } : notes;
@@ -163,6 +180,7 @@ async function lookUp(guesses: string[], sig: AbortSignal): Promise<PatchNotes |
 /** The newest patch of a game someone named outright, read fresh. Throws when it can't be reached. */
 export async function latestPatch(game: string, signal: AbortSignal = AbortSignal.timeout(15_000)): Promise<PatchNotes | null> {
   const typed = game.trim().toLowerCase();
+  if (/^fortnite\b/.test(typed)) return null; // its news changes every few days without a patch
   return lookUp([...new Set([...gameGuesses(NICKNAMES.some(([re]) => re.test(typed)) ? typed : ""), typed])], signal);
 }
 
@@ -176,7 +194,8 @@ export async function patchNotes(said: string, before: string | null = null, sig
   if (!guesses.length) return null;
   if (known && Date.now() - known.at < 30 * 60_000) return known.notes;
   try {
-    const notes = await lookUp(guesses, sig);
+    // One hiccup gets a second try while there's time.
+    const notes = await lookUp(guesses, sig).catch(err => { if (sig.aborted) throw err; return lookUp(guesses, sig); });
     if (cache.size > 50) cache.clear();
     cache.set(key, { at: Date.now(), notes });
     return notes;
@@ -188,9 +207,9 @@ export async function patchNotes(said: string, before: string | null = null, sig
 
 export function patchPrompt(notes: PatchNotes, said: string, now = new Date()): string {
   const part = relevantPart(notes, said);
-  return `\nYou read the official patch notes for ${notes.game}. Today is ${now.toISOString().slice(0, 10)}; they're from ${notes.date || "recently"}: ${notes.title}\n"""\n${part.text}\n"""\n` +
+  return `\nYou read ${notes.news ? "what's new on the news screen in" : "the official patch notes for"} ${notes.game}. Today is ${now.toISOString().slice(0, 10)}; they're from ${notes.date || "recently"}: ${notes.title}\n"""\n${part.text}\n"""\n` +
     "Talk about it like you'd text a friend who hasn't read them: one casual sentence about the one or two changes that matter most, and what you think of them. " +
-    "Get them right: spell the names as they are here, and don't turn a buff into a nerf. No lists, no labels, no exact numbers unless they ask. Never mention a change that isn't in the notes." + (part.missing.length ? ` They don't mention ${part.missing.join(" or ")}.` : "");
+    "Get them right: spell the names as they are here, and don't turn a buff into a nerf. No lists, no labels, no exact numbers unless they ask. Never mention a change that isn't in the notes." + (notes.news ? " It's news, so it doesn't say what got buffed or nerfed; if they ask that, say you only see the news." : "") + (part.missing.length ? ` They don't mention ${part.missing.join(" or ")}.` : "");
 }
 
 const at = (lines: string[], random: number) => lines[Math.min(lines.length - 1, Math.floor(random * lines.length))]!;
@@ -200,5 +219,43 @@ export function patchCanned(notes: PatchNotes | null, said: string, random = Mat
   const part = relevantPart(notes, said);
   if (part.named.length || !part.missing.length || !/\b(?:nerf|buff|chang|rework|touch)\w*/i.test(said)) return null;
   const what = part.missing.join(" ");
+  if (notes.news) return at([`idk about ${what}, i only see the news in the game not the patch notes`, `cant see ${notes.game.toLowerCase()} patch notes, just the news. nothing on ${what} there`], random);
   return at([`didnt see ${what} in the last patch notes`, `nah nothing on ${what} in the latest patch`, `latest notes dont mention ${what}`], random);
+}
+
+/** Game words that are claims: said without being in the notes, she's mixing something up. */
+const CLAIMS = /\b(?:ult(?:imate)?s?|passives?|headshots?|crits?|stuns?|reload\w*|cooldowns?|shields?|armou?r|ammo|recoil|magazines?|melee|heal(?:s|ing|th)?|mana|spawns?|respawns?|servers?|ranked|skins?|maps?|at\s+night|season|y\s*=)\b/gi;
+const stem = (w: string) => w.toLowerCase().replace(/^ultimates?$/, "ult").replace(/^armour$/, "armor").replace(/\s+/g, " ").replace(/(?:ing|ed|s)$/, "");
+/**
+ * What in a line isn't in the notes she was shown: a number, a game word, or a name bent out of
+ * shape ("celestials" for the item Celestial Blessing). Opinions are hers and pass.
+ */
+export function offNotes(line: string, shown: string, said = ""): string[] {
+  const text = (shown + "\n" + said).replace(/[’]/g, "'"), low = text.toLowerCase(), off: string[] = [];
+  const numbers = new Set(low.match(/\d+(?:\.\d+)?/g) || []), have = new Set((low.match(/[\p{L}\p{N}]+/gu) || []).map(stem));
+  const mine = line.replace(/[’]/g, "'");
+  for (const n of mine.match(/(?<![\p{L}\d.])\d+(?:\.\d+)?/gu) || []) if (!numbers.has(n)) off.push(n);
+  for (const [w] of mine.matchAll(CLAIMS)) if (!have.has(stem(w)) && !low.includes(w.toLowerCase())) off.push(w);
+  // Names are the words the notes always write with a capital.
+  for (const w of mine.toLowerCase().match(/\p{L}{5,}s\b/gu) || []) {
+    const one = w.slice(0, -1);
+    if (!new RegExp("\\b" + w + "\\b").test(low) && new RegExp("\\b" + one[0]!.toUpperCase() + one.slice(1) + " [A-Z]").test(text) && !new RegExp("\\b" + one + "\\b").test(text)) off.push(w);
+  }
+  return off;
+}
+/** Her answer without the sentences that say something the notes don't. Empty when nothing's left. */
+export function keepToNotes(reply: string, notes: PatchNotes, said: string): string {
+  const shown = relevantPart(notes, said).text + "\n" + notes.title + " " + notes.date;
+  if (!offNotes(reply, shown, said).length) return reply;
+  const parts = reply.split(/(?<=[.!?])\s+|\s*(?:—|;|,(?=\s*(?:also|and\s+(?:also|now)|which|so|but|because|since)\b))\s*/i).filter(p => p?.trim());
+  const good = parts.filter(p => !offNotes(p, shown, said).length);
+  // The first part names the change; what comes after only makes sense with it.
+  if (!good.length || good[0] !== parts[0]) return "";
+  return good.join(", ").replace(/([.!?]),/g, "$1").replace(/[\s,;—-]+$/, "").trim();
+}
+/** When every try mixes something up: one change, in the notes' own words. */
+export function plainChange(notes: PatchNotes, said: string): string {
+  const lines = relevantPart(notes, said).text.split("\n").map(l => l.replace(/^[-•*\s]+/, "").trim());
+  const line = lines.find(l => l.length > 25 && l.length < 160 && /\b(?:increased|reduced|decreased|fixed|added|removed|now|no longer)\b/i.test(l)) || lines.find(l => l.length > 25);
+  return line ? line.slice(0, 200).replace(/\.$/, "").toLowerCase() : "";
 }

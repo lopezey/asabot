@@ -41,7 +41,7 @@ Alerts: a disk at 50 °C or hotter (`BUTLER_DISK_TEMP_C`), 90 % full or more (`B
 
 ## Reminders, birthdays and patch alerts
 
-Nothing to set up for reminders and birthdays. She goes by your server's time zone, which Unraid passes along by itself (**Settings → Date and Time**); the time she confirms shows up in each person's own time zone.
+Nothing to set up for reminders and birthdays. She goes by your server's time zone, which Unraid passes along by itself (**Settings → Date and Time**); the time she confirms shows up in each person's own time zone. Anyone living elsewhere can tell her "my time zone is pacific" once, and from then on "at 8" means 8 where they are.
 
 Patch alerts are off until you turn them on. In Discord, as someone with Manage Server:
 

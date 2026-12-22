@@ -21,7 +21,8 @@ export function parseDate(text: string): { month: number; day: number; found: st
 
 export const dateName = (month: number, day: number) => `${MONTHS[month - 1]} ${day}`;
 
-export interface When { at: Date; rest: string }
+/** `after`: counted from now ("in 20 min"), so no clock or time zone is involved. */
+export interface When { at: Date; rest: string; after?: boolean }
 const MIN = 60_000, HOUR = 60 * MIN;
 
 /** The time in a message and the message without it. "past" when they named one that's gone. */
@@ -35,12 +36,13 @@ export function parseWhen(text: string, now = new Date()): When | "past" | null 
   const amount = Object.keys(NUMBERS).sort((a, b) => b.length - a.length).join("|");
   const rel = take(new RegExp(`\\bin\\s+(?:like\\s+|about\\s+|exactly\\s+)?(\\d+(?:\\.\\d+)?|${amount})\\s*(s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?|d|days?|w|wks?|weeks?|months?)(?:(\\s+and\\s+a\\s+half)|\\s*(?:and\\s+)?(\\d{1,2})\\s*(?:m|mins?|minutes?)?)?\\b`, "i"));
   if (rel) {
+    const fromNow = (at: Date) => { const w = done(at); return w === "past" ? w : { ...w, after: true }; };
     const n = NUMBERS[rel[1]!.toLowerCase()] ?? Number(rel[1]), unit = rel[2]!.toLowerCase();
-    if (/^mo/.test(unit)) { const at = new Date(now); at.setMonth(at.getMonth() + Math.round(n)); return done(at); }
+    if (/^mo/.test(unit)) { const at = new Date(now); at.setMonth(at.getMonth() + Math.round(n)); return fromNow(at); }
     const ms = unit[0] === "s" ? 1000 : unit[0] === "m" ? MIN : unit[0] === "h" ? HOUR : unit[0] === "d" ? 24 * HOUR : 7 * 24 * HOUR;
     // Days are counted on the calendar, so "in 2 days" keeps the hour when the clocks change.
-    if (ms >= 24 * HOUR && Number.isInteger(n)) { const at = new Date(now); at.setDate(at.getDate() + n * ms / (24 * HOUR)); return done(at); }
-    return done(new Date(now.getTime() + (n + (rel[3] ? .5 : 0)) * ms + (rel[4] && ms === HOUR ? Number(rel[4]) * MIN : 0)));
+    if (ms >= 24 * HOUR && Number.isInteger(n)) { const at = new Date(now); at.setDate(at.getDate() + n * ms / (24 * HOUR)); return fromNow(at); }
+    return fromNow(new Date(now.getTime() + (n + (rel[3] ? .5 : 0)) * ms + (rel[4] && ms === HOUR ? Number(rel[4]) * MIN : 0)));
   }
 
   // The day.

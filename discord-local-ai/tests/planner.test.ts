@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseWhen, parseDate } from "../src/when.ts";
+import { fromWall, toWall, zoneOf } from "../src/zones.ts";
 import { Planner, birthdayWish, nextTime, parseReminder, plainTime, toYou, type Asker, type Reminder } from "../src/planner.ts";
 
 const now = new Date(2026, 11, 22, 15, 10); // a Tuesday, 3:10 in the afternoon
@@ -154,4 +155,41 @@ test("a damaged file is set aside, not wiped", () => {
   writeFileSync(f, "{oops");
   assert.equal(new Planner("Asa", f).answer("any reminders?", asker())!.length > 3, true);
   assert.equal(readFileSync(f + ".damaged", "utf8"), "{oops");
+});
+
+test("time zones are read the way people say them", () => {
+  for (const [s, z] of [["pst", "America/Los_Angeles"], ["Pacific Time", "America/Los_Angeles"], ["eastern", "America/New_York"], ["london", "Europe/London"], ["Europe/Madrid", "Europe/Madrid"], ["tokyo", "Asia/Tokyo"]] as const) assert.equal(zoneOf(s), z, s);
+  for (const s of ["bed", "break", "", "trouble"]) assert.equal(zoneOf(s), null, s);
+  // Around the day the clocks change, too.
+  for (const at of [new Date("2026-12-22T21:10:00Z"), new Date("2027-03-14T09:30:00Z"), new Date("2027-03-14T10:30:00Z"), new Date("2026-11-01T12:00:00Z")]) for (const z of ["America/Los_Angeles", "Asia/Kolkata", "Europe/London"])
+    assert.equal(fromWall(toWall(at, z), z).toISOString(), at.toISOString());
+});
+
+test("reminders go by the asker's own clock once she knows it", async () => {
+  const at = new Date("2026-12-22T21:10:00Z"); // 1:10 pm pacific, 4:10 pm eastern
+  const p = new Planner("Asa", file()), saved = () => JSON.parse(readFileSync(p.file, "utf8")).reminders.map((r: Reminder) => new Date(r.at).toISOString());
+  p.answer("asa remind me at 8pm est to queue", asker({ now: at }));
+  assert.deepEqual(saved(), ["2026-12-23T01:00:00.000Z"]);
+  p.answer("cancel all my reminders", asker({ now: at }));
+  assert.match(p.answer("asa my time zone is pacific btw", asker({ now: at }))!, /ok, pacific time/);
+  assert.match(p.answer("asa remind me at 8 to queue", asker({ now: at }))!, /8 pm/);
+  assert.deepEqual(saved(), ["2026-12-23T04:00:00.000Z"]);
+  // Someone else still goes by the server's.
+  assert.equal(p.answer("what's my time zone", asker({ now: at, userId: "2" }))!.includes("server"), true);
+  // "every day at 8" stays 8 when the clocks change there.
+  const q = new Planner("Asa", file()), march = new Date("2027-03-13T20:00:00Z");
+  q.answer("im in pacific time", asker({ now: march })); q.answer("remind me every day at 8pm to eat", asker({ now: march }));
+  await q.sendDue(async () => {}, new Date("2027-03-14T04:00:00Z").getTime());
+  assert.equal(new Date(JSON.parse(readFileSync(q.file, "utf8")).reminders[0].at).toISOString(), "2027-03-15T03:00:00.000Z");
+});
+
+test("telling her the zone fixes the reminder she just got wrong, not one counted from now", () => {
+  const p = new Planner("Asa", file()), at = (h: number) => new Date(2026, 11, 22, h, 10);
+  p.answer("asa remind me in 20 min to stretch", asker({ now: at(9) })); p.answer("asa remind me tomorrow at 8pm to queue", asker({ now: at(9) }));
+  const before = JSON.parse(readFileSync(p.file, "utf8")).reminders as Reminder[];
+  assert.match(p.answer("asa im in tokyo time", asker({ now: at(9) }))!, /that reminder is/);
+  const after = JSON.parse(readFileSync(p.file, "utf8")).reminders as Reminder[];
+  assert.equal(after[0]!.at, before[0]!.at);
+  assert.equal(toWall(new Date(after[1]!.at), "Asia/Tokyo").getHours(), 20);
+  for (const s of ["im in the shower", "im on my way", "im in bed", "its time to go"]) assert.equal(p.answer(s, asker()), null, s);
 });

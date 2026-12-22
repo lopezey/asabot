@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { asksAboutPatch, gameGuesses, newestPatch, patchCanned, patchPrompt, relevantPart, surelyPatch, type PatchNotes } from "../src/patches.ts";
-import { saysOwnName } from "../src/policy.ts";
+import { keepToNotes, offNotes, plainChange, asksAboutPatch, gameGuesses, newestPatch, patchCanned, patchPrompt, relevantPart, surelyPatch, type PatchNotes } from "../src/patches.ts";
+import { saysOwnName, soundsRepeated } from "../src/policy.ts";
 import { asksWhich, telegramAnswer, type Turn } from "../src/surfaces.ts";
 
 const notes: PatchNotes = { game: "Deadlock", title: "Hotfix", date: "2026-12-20", text: "Hello everyone\nHaunting Shot: Cooldown increased from 2.5s to 3s\nBebop\nSticky Bomb damage increased\nHook range reduced" };
@@ -52,4 +52,24 @@ test("talking about herself by name gets another try", async () => {
   for (const s of ["i'm asa", "my name's asa", "call me asa", "asap", "nah that's cap"]) assert.ok(!saysOwnName(s, "Asa"), s);
   const lines = ["classic asa energy", "5 in a row is crazy"];
   assert.equal(await telegramAnswer(turn("lost 5 ranked games in a row"), "sys", async () => lines.shift()!), "5 in a row is crazy");
+});
+
+test("what the notes don't say is dropped from her answer", async () => {
+  const dl: PatchNotes = { game: "Deadlock", title: "Hotfix", date: "2026-12-20", text: "Street Brawl Hotfix:\n- Seraphim Wings: No longer grants damage reduction while in the air\n- Celestial Blessing: Cooldown increased from 30s to 40s" };
+  const good = "seraphim wings got nerfed hard, no more damage reduction in the air so flying is way riskier now";
+  assert.equal(keepToNotes(good, dl, "what changed"), good);
+  assert.deepEqual(offNotes("celestials take longer after their ultimate", dl.text), ["ultimate", "celestials"]);
+  assert.equal(keepToNotes("seraphim wings got nerfed. also celestials are slower after their ultimate.", dl, "what changed"), "seraphim wings got nerfed.");
+  assert.equal(keepToNotes("wings got nerfed, so no more floating at y=-60", dl, "what changed"), "wings got nerfed");
+  assert.equal(keepToNotes("their ult is dead now", dl, "what changed"), "");
+  assert.match(plainChange(dl, "what changed"), /^seraphim wings: no longer/);
+  let tries = 0;
+  assert.match(await telegramAnswer(turn("what changed in the new deadlock patch", { notes: dl }), "", async () => { tries++; return "their ult is dead now"; }), /^seraphim wings/);
+  assert.equal(tries, 2);
+});
+
+test("an old line only counts as repeated when it's the very same one", () => {
+  assert.equal(soundsRepeated("Not even a little scared!", [], ["not even a little scared"]), true);
+  assert.equal(soundsRepeated("not even a little bit worried", [], ["not even a little scared"]), false);
+  assert.equal(soundsRepeated("nah", [], ["nah"]), false);
 });

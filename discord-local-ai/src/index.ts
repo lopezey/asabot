@@ -35,7 +35,7 @@ import { patchPrompt, patchOfWhat } from "./patches.ts";
 import { Planner, birthdayWish, discordTime, plainTime, type Asker } from "./planner.ts";
 import { PatchAlerts } from "./patchalerts.ts";
 import { dateName } from "./when.ts";
-import { voiceSystem, voiceStream, asksWhich, notesFor, telegramSystem, telegramAnswer, patchTake, type Turn } from "./surfaces.ts";
+import { voiceSystem, voiceStream, asksWhich, notesFor, telegramSystem, telegramAnswer, patchTake, factChecked, type Turn } from "./surfaces.ts";
 import { TelegramBridge, parseLinks, type TelegramIncoming, type TelegramReply } from "./telegram.ts";
 import { currentConversation, toTurns, fitTurns, CONVERSATION_NOTE, type ChatLine } from "./conversation.ts";
 import { parseImagineIntent, generateComfyImage, planVisualRequest, extractEmbeddedImagine, asksForVisual, conversationContext, ImageCooldownError, ImageRefusedError, sexualImageRequest } from "./comfy.ts";
@@ -310,7 +310,7 @@ class Call {
       const ready=!isTestRun&&asker.id?planner.answer(turns.filter(t=>t.id===asker.id).map(t=>t.text).join(" "),{userId:asker.id,place:{kind:"server",channelId:this.channel.id},now:new Date(),time:plainTime,names:memberIds()}):null;
       const notes=isTestRun||ready?undefined:await notesFor(combinedSaid,name,chat,signal);
       const searchResults=!isTestRun&&!ready&&notes===undefined&&!opinionOnNew(combinedSaid,name)&&needsWebSearch(combinedSaid)?await webSearch(combinedSaid,signal):[];
-      const turn:Turn={name,speaker:turns.at(-1)!.name,said:combinedSaid,recent:recentOwn,opinions:persona.about(combinedSaid),chat,notes,ready};
+      const turn:Turn={name,speaker:turns.at(-1)!.name,said:combinedSaid,recent:recentOwn,older:olderOwn,opinions:persona.about(combinedSaid),chat,notes,ready};
       const sys=voiceSystem(turn,(isTestRun?"":store.memoryPromptSection(name,{said:combinedSaid})+(store.styleEnabled?corpus.promptSection(combinedSaid,{k:6}):""))+formatSearchContext(searchResults),
         isTestRun?"":store.stylePromptSection("voice",corpus.size<200));
       for await(const chunk of voiceStream(turn,sys,this.memory,signal)){
@@ -606,7 +606,13 @@ function readableMentions(m:DiscordMessage):string{
 const botTalk=new Map<string,number[]>();
 /** Her last replies anywhere, so she doesn't reuse a line or opener on the next person. */
 const recentOwn:string[]=[];
-function rememberOwn(text:string){recentOwn.push(text);if(recentOwn.length>25)recentOwn.shift()}
+/** And the ones before those. Kept in memory only: some were said in DMs. */
+const olderOwn:string[]=[];
+function rememberOwn(text:string){
+  recentOwn.push(text);
+  if(recentOwn.length>25)olderOwn.push(recentOwn.shift()!);
+  if(olderOwn.length>400)olderOwn.shift();
+}
 const describedImages=new Set<string>();
 let chatChain=Promise.resolve(), chatPending=0;
 // ---- Chiming in: sometimes joining a conversation nobody asked her into ----
@@ -1118,7 +1124,7 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       // What she was told, without the parts that quote people: those she may repeat.
       const told=textSystemPrompt(name,allowVisual,said,"")+CONVERSATION_NOTE+CHIME_NOTE;
       const recites=(text:string)=>recitesInstructions(text,told);
-      const repeats=(text:string)=>allLinesCopied(text,shownLines)||reusedWords(text,overused,said).length>0||emptyComeback(text)||dodgesRequest(text,said)||tagsPeople(text,said)||strayScript(text,said)||hasSlur(text)||recites(text)||cannedOrEcho(text,said)||saysOwnName(text,name)||readsFromFile(text,opinions)||((banter||weirdMessage(said)||chimeIn)&&!seriousMessage(said)&&!asksHerTaste(said)&&soundsRepeated(text,recentOwn)); // facts, sympathy and her favorites may repeat
+      const repeats=(text:string)=>allLinesCopied(text,shownLines)||reusedWords(text,overused,said).length>0||emptyComeback(text)||dodgesRequest(text,said)||tagsPeople(text,said)||strayScript(text,said)||hasSlur(text)||recites(text)||cannedOrEcho(text,said)||saysOwnName(text,name)||readsFromFile(text,opinions)||((banter||weirdMessage(said)||chimeIn)&&!seriousMessage(said)&&!asksHerTaste(said)&&soundsRepeated(text,recentOwn,olderOwn)); // facts, sympathy and her favorites may repeat
       // Compare only casual drafts. Never shorten or replace a substantive answer for style.
       const compare=group && !allowVisual && !visionImg && !searchResults.length && !catchupContext &&
         banter && casualTurn(said,out) ? group : undefined;
@@ -1172,6 +1178,7 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
         const again=await neutral(cleanChatReply(await chatReply(prompt(baseSys+"\nYour last try made something up about them. Say only what's listed, or that you don't know."),within(chatTimeoutMs),false,0.3).catch(()=>"")));
         out=again&&!inventedReason(again,[about],said)?again:about.name===speaker?knowsNothingOfYou(recentOwn):noClue(about.name,recentOwn);
       }
+      if(notes&&!vague)out=await factChecked(out,notes,said,async()=>cleanChatReply(await chatReply(prompt(baseSys+"\nYour last try said something the notes don't. Name one change, only what they say about it."),within(chatTimeoutMs),false,0.2)));
       await settle(batch);
       if(stop?.aborted)return; // they added something: start over with it
       learn();
@@ -1733,7 +1740,7 @@ async function telegramReply(m:TelegramIncoming):Promise<TelegramReply>{
     const examples=learnStyle?corpus.examplesFor(said):{section:"",lines:[] as string[]};
     const group=learnStyle?corpus.styleModel():undefined;
     const style=(group?(group.prompt()||store.stylePromptSection("text",false)):"")+store.emojiPromptHint();
-    const turn:Turn={name,speaker,said,recent:recentOwn,opinions:persona.about(said),afterHers:thread.at(-1)?.role==="assistant",chat,notes};
+    const turn:Turn={name,speaker,said,recent:recentOwn,older:olderOwn,opinions:persona.about(said),afterHers:thread.at(-1)?.role==="assistant",chat,notes};
     const sys=telegramSystem(turn,store.memoryPromptSection(name,{userId:m.discordUserId,speaker,dm:true,said,people:[speaker]})+await knownPeopleSection([m.discordUserId],m.discordUserId)+examples.section+formatSearchContext(searchResults)+serverInfo,style);
     // Runs her model once, looking something up first if she asks to.
     const ask=async(system:string,heat?:number)=>{

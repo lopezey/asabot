@@ -262,8 +262,10 @@ const opener = (t: string) => key(t).split(" ").slice(0, 2).join(" ");
 function summarize(results: Result[]) {
   const all = results.flatMap(r => r.replies);
   const varied = results.filter(r => !r.steady && r.replies.length > 1);
-  const distinct = (f: (t: string) => string) => varied.reduce((n, r) => n + new Set(r.replies.map(x => f(x.text.join(" ")))).size, 0);
-  const total = varied.reduce((n, r) => n + r.replies.length, 0);
+  // Staying quiet or only reacting isn't a reply, so it can't be a repeated one.
+  const words = (r: Result) => r.replies.map(x => x.text.filter(t => !t.startsWith("[reacts")).join(" ")).filter(t => t.trim());
+  const distinct = (f: (t: string) => string) => varied.reduce((n, r) => n + new Set(words(r).map(f)).size, 0);
+  const total = varied.reduce((n, r) => n + words(r).length, 0);
   const times = all.map(r => r.seconds).sort((a, b) => a - b);
   const modelCalls = all.flatMap(r => r.calls);
   const shots = results.filter(r => r.screenshot);

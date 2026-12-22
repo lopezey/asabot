@@ -14,7 +14,7 @@ import {
 import { opinionsPrompt, readsFromFile, type Opinion } from "./persona.ts";
 import { casualTurn } from "./style.ts";
 import { hasSlur } from "./slurs.ts";
-import { asksAboutPatch, patchCanned, patchOfWhat, patchNotes, patchPrompt, type PatchNotes } from "./patches.ts";
+import { asksAboutPatch, keepToNotes, plainChange, patchCanned, patchOfWhat, patchNotes, patchPrompt, type PatchNotes } from "./patches.ts";
 
 export interface Turn {
   name: string;
@@ -22,6 +22,8 @@ export interface Turn {
   said: string;
   /** Her last replies anywhere, newest last. */
   recent: string[];
+  /** The ones before those: only the very same line counts. */
+  older?: string[];
   opinions: Opinion[];
   /** They're answering what she just said. */
   afterHers?: boolean;
@@ -60,7 +62,7 @@ function fixNote(text: string, t: Turn): string {
 /** Copied, canned, or the same thing she just said to someone else. */
 export function repeats(text: string, t: Turn, told: string): boolean {
   return emptyComeback(text) || dodgesRequest(text, t.said) || strayScript(text, t.said) || hasSlur(text) || recitesInstructions(text, told) || cannedOrEcho(text, t.said) || saysOwnName(text, t.name) ||
-    readsFromFile(text, t.opinions) || (isBanter(t) && !seriousMessage(t.said) && soundsRepeated(text, t.recent));
+    readsFromFile(text, t.opinions) || (isBanter(t) && !seriousMessage(t.said) && soundsRepeated(text, t.recent, t.older));
 }
 
 /** The notes of the patch they're asking about: undefined when it isn't about a patch, null when there are none to read. */
@@ -115,6 +117,13 @@ export async function* voiceStream(t: Turn, system: string, history: Message[], 
           if (attempt === 0 && repeats(phrase, t, told)) { retry = true; note = fixNote(phrase, t); stop.abort(); break; }
         }
         if (aboutTheLost(phrase, t.said)) continue;
+        if (t.notes) {
+          const kept = keepToNotes(phrase, t.notes, t.said);
+          if (!kept) continue;
+          spoke = true;
+          yield dropCanned(kept);
+          continue;
+        }
         spoke = true;
         // Said phrase by phrase, so the something extra comes at the end.
         if (someoneDied(t.said)) kind.push(phrase);
@@ -125,7 +134,7 @@ export async function* voiceStream(t: Turn, system: string, history: Message[], 
     }
     if (!retry) {
       // Everything she had was about the person they lost: never leave them in silence.
-      if (!first && !spoke) yield withoutTheLost("", t.said);
+      if (!first && !spoke) yield (t.notes && plainChange(t.notes, t.said)) || withoutTheLost("", t.said);
       const more = withoutTheLost(kind.join(" "), t.said).slice(kind.join(" ").length).replace(/^[.\s]+/, "");
       if (kind.length && more) yield more;
       return;
@@ -151,11 +160,17 @@ export async function telegramAnswer(t: Turn, system: string, ask: (system: stri
   const heat = heatFor(t);
   const tidy = (text: string) => withoutTheLost(text, t.said);
   const out = tidy(await ask(system + extras(t, Math.random()), heat));
-  if (!repeats(out, t, told)) return out;
+  const checked = async (text: string) => !t.notes ? text : factChecked(text, t.notes, t.said, () => ask(system + "\nYour last try said something the notes don't. Name one change, only what they say about it.", 0.2));
+  if (!repeats(out, t, told)) return checked(out);
   // Shown her opinion again she'd read it out again, so that retry goes without it.
   const again = await ask(system + (readsFromFile(out, t.opinions) ? "" : opinionsPrompt(t.opinions)) +
     "\nWrite a fresh reply without copying previous messages." + extras({ ...t, opinions: [] }, Math.random()) + fixNote(out, t), heat).catch(() => "");
-  return again && !repeats(tidy(again), t, told) ? tidy(again) : dropCanned(out);
+  return checked(again && !repeats(tidy(again), t, told) ? tidy(again) : dropCanned(out));
+}
+
+/** Her answer about a patch with only what the notes say; a second try if it's all mixed up, then the notes' own words. */
+export async function factChecked(out: string, notes: PatchNotes, said: string, again: () => Promise<string>): Promise<string> {
+  return keepToNotes(out, notes, said) || keepToNotes(await again().catch(() => ""), notes, said) || plainChange(notes, said) || out;
 }
 
 /**
@@ -166,7 +181,7 @@ export async function patchTake(notes: PatchNotes, name: string, ask: (messages:
   for (let attempt = 0; attempt < 2; attempt++) {
     const raw = await ask([{ role: "system", content: textSystemPrompt(name, false, "", "") + patchPrompt(notes, "") },
       { role: "user", content: JSON.stringify({ speaker: "the group", said: `${notes.game} just got a new patch, what changed` }) }]).catch(() => "");
-    const take = cleanChatReply(raw).replace(/\s*\n\s*/g, " ").trim();
+    const take = keepToNotes(cleanChatReply(raw).replace(/\s*\n\s*/g, " ").trim(), notes, "");
     if (take && take.length <= 400 && !hasSlur(take) && !isSkip(take) && !saysOwnName(take, name)) return take;
   }
   return "";

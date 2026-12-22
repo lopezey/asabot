@@ -131,8 +131,8 @@ export function pickSteamApp(store: { items?: { name?: string; id?: number }[] }
   const q = norm(query);
   for (const item of (store.items || []).slice(0, 3)) {
     if (!item.name || !item.id) continue;
-    const name = norm(item.name).trim();
-    if (name.length >= 3 && q.includes(" " + name + " ")) return { id: item.id, name: item.name };
+    const name = norm(item.name).trim(), short = name.replace(/^the (?=\S{4})/, ""); // "finals" is THE FINALS
+    if (name.length >= 3 && (q.includes(" " + name + " ") || q.trim() === short)) return { id: item.id, name: item.name };
   }
   return null;
 }
