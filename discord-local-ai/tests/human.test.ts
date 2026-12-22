@@ -188,7 +188,8 @@ test("she only names real people, spelled so she can type them, and drops a lead
 test("your screenshots: requests get done, sexual and violent bait is caught, talk about her is about 'you'", async () => {
   const { weirdMessage, aboutYou } = await import("../src/policy.ts");
   const { casualTurn } = await import("../src/style.ts");
-  for (const t of ["asa deploy raping mechanisms", "can we rape you?", "once my limit resets you will be lobotomized"]) assert.ok(weirdMessage(t), t);
+  for (const t of ["asa deploy raping mechanisms", "can we rape you?"]) assert.ok(weirdMessage(t), t);
+  assert.ok(!weirdMessage("once my limit resets you will be lobotomized"), "lobotomized is trash talk");
   assert.ok(!weirdMessage("who is the tightest pony?"), "they want an answer to that one");
   for (const t of ["rapping is fun", "this beat goes hard", "grape juice", "a tight game"]) assert.ok(!weirdMessage(t), t);
   for (const t of ["generate a 3 card tarot spread for me", "There is a red triangle. To the left of the red triangle is a blue square. Above the red triangle is a green rectangle. What shape is north-east of the blue square", "tell me a riddle", "flip a coin"]) assert.ok(!casualTurn(t, "ok"), t);

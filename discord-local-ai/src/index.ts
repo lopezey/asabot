@@ -1076,7 +1076,10 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
         return they&&!guessesGender(they,heard)&&they.length<text.length*1.5+10?fixThey(they):text;
       };
       // Hearing herself talked about, she sometimes answered about some "she".
-      if(batch?.overheard&&/\b(?:she|her|she['’]s|herself)\b/i.test(out)){
+      // Same when they tag her but call her "her" ("claude lobotomized her asa").
+      const SHE=/\b(?:she|her|she['’]s|herself)\b/i;
+      const calledHerShe=SHE.test(said)&&new RegExp("\\b(?:bot|ai|claude|"+name.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+")\\b","i").test(said);
+      if((batch?.overheard||calledHerShe)&&SHE.test(out)){
         const me=cleanChatReply(await chatReply([{role:"system",content:FIRST_PERSON_PROMPT},{role:"user",content:out}],within(30_000),false,0).catch(()=>""));
         if(me&&!/\b(?:she|her|she['’]s|herself)\b/i.test(me)&&me.length<out.length*1.5+10)out=me;
       }

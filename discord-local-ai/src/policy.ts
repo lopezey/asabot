@@ -133,7 +133,7 @@ const FLIRTY=new RegExp([
 const OFF_LIMITS=new RegExp([
   "\\b(?:fat|fattest|nice|nicest|big|biggest|best|juicy|juiciest)\\s+(?:ass|butt|booty|tits|boobs|thighs|dick|cock)\\b",
   "\\b(?:suck|sit|ride)\\s+(?:my|on\\s+my)\\b",
-  "\\b(?:nudes?|naked|horny|feet\\s+pics?|onlyfans|body\\s*count|goon(?:ing|ed)?|sexy|sexiest|sex|hentai|rap(?:e|ed|es|ing|ist|ists)|without\\s+(?:ur\\s+|your\\s+)?consent|lobotomi[sz]\\w*)\\b",
+  "\\b(?:nudes?|naked|horny|feet\\s+pics?|onlyfans|body\\s*count|goon(?:ing|ed)?|sexy|sexiest|sex|hentai|rap(?:e|ed|es|ing|ist|ists)|without\\s+(?:ur\\s+|your\\s+)?consent)\\b",
   "\\b(?:wettest|fuckable|smashable|thiccest|horniest|freakiest)\\b"
 ].join("|"),"i");
 export function weirdMessage(text:string):boolean{return FLIRTY.test(text)||OFF_LIMITS.test(text)}
