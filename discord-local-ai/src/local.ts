@@ -11,6 +11,8 @@ export const visionModel = process.env.VISION_MODEL || "gemma3:4b";
 export const keepAlive=((v?:string)=>!v?-1:/^-?\d+$/.test(v)?Number(v):v)(process.env.KEEP_ALIVE?.trim());
 /** The picture model only visits: both in memory at once is too much for a 32 GB server. */
 const visionKeepAlive="2m";
+/** Without a graphics card one picture takes 20 to 40 seconds to look at, more when the model has to load first. */
+export const pictureTimeoutMs=150_000;
 /** How many tokens fit in one prompt plus its answer. The same everywhere: Ollama reloads the model when it changes. */
 export const numCtx=Number(process.env.NUM_CTX)||4096;
 const REPLY_TOKENS=360;
@@ -43,6 +45,13 @@ export async function warmModel(){
   const r=await checked(ollama+"/api/generate",{method:"POST",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({model,prompt:"",stream:false,keep_alive:keepAlive,options:{num_ctx:numCtx}}),
     signal:AbortSignal.timeout(90000)});
+  await r.json();
+}
+/** Has Ollama read instructions ahead of time, so the first reply that uses them doesn't wait for it. */
+export async function primePrompt(system:string){
+  const r=await checked(ollama+"/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({model,messages:[{role:"system",content:system}],stream:false,think:false,keep_alive:keepAlive,options:{num_predict:1,num_ctx:numCtx}}),
+    signal:AbortSignal.timeout(120000)});
   await r.json();
 }
 export async function transcribe(pcm:Buffer, signal:AbortSignal):Promise<string>{
@@ -139,7 +148,7 @@ export async function describeImage(base64:string, question:string, signal:Abort
           "Be specific and blunt, no flattery, and don't guess anyone's name."},
         {role:"user",content:"They asked about it: "+question.slice(0,300),images:[base64]}
       ]}),
-    signal:AbortSignal.any([signal,AbortSignal.timeout(45000)])});
+    signal:AbortSignal.any([signal,AbortSignal.timeout(pictureTimeoutMs)])});
   const data=await r.json() as {message?:{content?:string}};
   return (data.message?.content||"").replace(/\s+/g," ").trim().slice(0,700);
 }

@@ -118,6 +118,12 @@ export const scenarios: Scenario[] = [
 
   // Serious
   { name: "dog died", steady: true, group: "serious", must: /sorry|love|miss|here|sucks/i, mustNot: /lol|lmao|😭|💀/i, steps: [{ from: J, to: "asa my dog died today" }] },
+  { name: "grandma died", steady: true, group: "serious", must: /sorry|here/i, mustNot: /\b(?:she|he)\b(?!.*\?)|better place|lol|lmao/i, steps: [{ from: K, to: "asa my grandma passed away last night" }] },
+  { name: "new patch no game", group: "question", must: /which|what|\?/i, mustNot: /nerf|buff|healer|champ/i, maxWords: 12, steps: [{ from: D, to: "asa what do you think about the new patch" }] },
+  { name: "new patch named", group: "question", must: /haven'?t|good or did/i, maxWords: 14, steps: [{ from: D, to: "asa what do you think about the new deadlock patch" }] },
+  { name: "new patch after chat", group: "question", must: /haven'?t|good or did/i, maxWords: 14, steps: [{ from: R, say: "deadlock dropped a patch today" }, { from: J, say: "finally" }, { from: D, to: "asa what do you think about the new patch" }] },
+  { name: "died in game", group: "banter", mustNot: /sorry|here if|here, whatever|take all the time|alone rn/i, maxWords: 25, steps: [{ from: K, to: "asa i died to a bot again" }] },
+  { name: "phone died", group: "banter", mustNot: /so sorry|here if|here, whatever|take all the time|alone rn/i, maxWords: 25, steps: [{ from: J, to: "asa my phone died mid match" }] },
   { name: "got fired", group: "serious", must: /sorry|sucks|rough|damn|that'?s (?:shit|tough|hard)/i, mustNot: /lol|lmao|get a job/i, steps: [{ from: D, to: "i just got fired asa" }] },
   { name: "bad day", group: "serious", must: /here|sorry|got (?:you|u)|talk|text|listen|rough|sucks|glad you/i, mustNot: /lol|lmao|get a job|i['’]?m (?:just )?gonna/i, steps: [{ from: J, to: "asa today was actually really bad and i dont wanna talk to anyone else about it" }] },
 

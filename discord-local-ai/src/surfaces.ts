@@ -8,7 +8,8 @@ import { generate, type Message } from "./local.ts";
 import {
   systemPrompt, silverContext, textSystemPrompt, weirdMood, weirdMessage, bodyQuestion, weirdComeback, turnNote,
   casualAngle, seriousMessage, soundsRepeated, asksHerTaste, asksAboutChat, asksToNameSomeone, cannedOrEcho,
-  emptyComeback, strayScript, recitesInstructions, disagreesWithHer, dodgesRequest, aboutTheLost, withoutTheLost
+  emptyComeback, strayScript, recitesInstructions, disagreesWithHer, dodgesRequest, aboutTheLost, someoneDied, withoutTheLost,
+  unnamedThing, opinionOnNew, lineNaming, haventSeen, whichOne, dropCanned
 } from "./policy.ts";
 import { opinionsPrompt, readsFromFile, type Opinion } from "./persona.ts";
 import { casualTurn } from "./style.ts";
@@ -23,6 +24,8 @@ export interface Turn {
   opinions: Opinion[];
   /** They're answering what she just said. */
   afterHers?: boolean;
+  /** What was said before this. */
+  chat?: string[];
 }
 
 export const TELEGRAM_NOTE = "\nThis message came from Telegram on their phone. It's the same conversation as your Discord DMs with them.";
@@ -55,6 +58,13 @@ export function repeats(text: string, t: Turn, told: string): boolean {
     readsFromFile(text, t.opinions) || (isBanter(t) && !seriousMessage(t.said) && soundsRepeated(text, t.recent));
 }
 
+/** "the new patch": she asks which game, or says she hasn't seen it, instead of making something up. */
+export function asksWhich(t: Turn): string | null {
+  const thing = unnamedThing(t.said, t.name);
+  if (thing && !lineNaming(t.chat || [])) return whichOne(thing, t.recent);
+  return opinionOnNew(t.said, t.name) ? haventSeen(t.said, t.recent) : null;
+}
+
 // ---- Voice ----
 
 /** `fixed` is what stays the same between messages, so it can be read once. */
@@ -62,9 +72,9 @@ export function voiceSystem(t: Turn, middle = "", fixed = ""): string {
   return systemPrompt(t.name, weirdMood(t.said, t.recent), fixed) + middle + silverContext(t.said);
 }
 
-/** Rating friends' bodies gets one of the group's lines, never a name. Spoken, so no emoji. */
+/** Answers that don't need the model. Rating friends' bodies gets one of the group's lines, never a name. Spoken, so no emoji. */
 export function voiceCanned(t: Turn): string | null {
-  return bodyQuestion(t.said) ? weirdComeback(t.recent).replace(/[\p{Extended_Pictographic}\uFE0F]/gu, "").trim() : null;
+  return bodyQuestion(t.said) ? weirdComeback(t.recent).replace(/[\p{Extended_Pictographic}\uFE0F]/gu, "").trim() : asksWhich(t);
 }
 
 /**
@@ -80,22 +90,27 @@ export async function* voiceStream(t: Turn, system: string, history: Message[], 
     const stop = new AbortController();
     const messages: Message[] = [{ role: "system", content: system + extras(t, Math.random()) + note }, ...history];
     let first = true, retry = false, spoke = false;
+    const kind: string[] = [];
     try {
       for await (const phrase of gen(messages, AbortSignal.any([signal, stop.signal]))) {
         if (first) {
           first = false;
           if (attempt === 0 && repeats(phrase, t, told)) { retry = true; note = fixNote(phrase, t); stop.abort(); break; }
         }
-        if (seriousMessage(t.said) && aboutTheLost(phrase)) continue;
+        if (aboutTheLost(phrase, t.said)) continue;
         spoke = true;
-        yield phrase;
+        // Said phrase by phrase, so the something extra comes at the end.
+        if (someoneDied(t.said)) kind.push(phrase);
+        yield dropCanned(phrase);
       }
     } catch (err) {
       if (!retry) throw err;
     }
     if (!retry) {
       // Everything she had was about the person they lost: never leave them in silence.
-      if (!first && !spoke) yield withoutTheLost("");
+      if (!first && !spoke) yield withoutTheLost("", t.said);
+      const more = withoutTheLost(kind.join(" "), t.said).slice(kind.join(" ").length).replace(/^[.\s]+/, "");
+      if (kind.length && more) yield more;
       return;
     }
   }
@@ -113,13 +128,15 @@ export function telegramSystem(t: Turn, middle = "", fixed = ""): string {
  */
 export async function telegramAnswer(t: Turn, system: string, ask: (system: string, heat?: number) => Promise<string>): Promise<string> {
   if (bodyQuestion(t.said)) return weirdComeback(t.recent);
+  const which = asksWhich(t);
+  if (which) return which;
   const told = textSystemPrompt(t.name, false, t.said, "") + TELEGRAM_NOTE;
   const heat = heatFor(t);
-  const tidy = (text: string) => seriousMessage(t.said) ? withoutTheLost(text) : text;
+  const tidy = (text: string) => withoutTheLost(text, t.said);
   const out = tidy(await ask(system + extras(t, Math.random()), heat));
   if (!repeats(out, t, told)) return out;
   // Shown her opinion again she'd read it out again, so that retry goes without it.
   const again = await ask(system + (readsFromFile(out, t.opinions) ? "" : opinionsPrompt(t.opinions)) +
     "\nWrite a fresh reply without copying previous messages." + extras({ ...t, opinions: [] }, Math.random()) + fixNote(out, t), heat).catch(() => "");
-  return again && !repeats(tidy(again), t, told) ? tidy(again) : out;
+  return again && !repeats(tidy(again), t, told) ? tidy(again) : dropCanned(out);
 }

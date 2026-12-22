@@ -17,7 +17,7 @@ env_path = ROOT.parent / ".env"
 if env_path.exists():
     for line in env_path.read_text(encoding="utf-8-sig").splitlines():
         key, sep, value = line.partition("=")
-        if sep and key.strip() in {"SPEECH_PORT", "WHISPER_MODEL"}:
+        if sep and key.strip() in {"SPEECH_PORT", "WHISPER_MODEL", "BOT_NAME"}:
             os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
 
 def model_file(name):
@@ -39,6 +39,9 @@ def main():
     model = os.getenv("WHISPER_MODEL", "base.en")
     if model == "auto":
         model = "base.en"
+    # Without it her name came out as "a side" or "a sound" three times out of four.
+    bot = (os.getenv("BOT_NAME") or "Asa").strip()
+    heard_before = f"{bot} is in the call. Hey {bot}, what's up?"
     whisper = WhisperModel(model, device="cpu", compute_type="int8",
                            cpu_threads=min(8, os.cpu_count() or 4))
     print("Loading Kokoro...", flush=True)
@@ -145,6 +148,7 @@ def main():
                     with stt_lock:
                         segments, _ = whisper.transcribe(samples, language="en",
                             beam_size=1, temperature=0.0, without_timestamps=True,
+                            initial_prompt=heard_before,
                             vad_filter=True, condition_on_previous_text=False)
                         text = " ".join(s.text.strip() for s in segments).strip()
                     return self.reply(200, {"text": text})

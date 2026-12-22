@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { keepName, withoutTheLost, dodgesRequest, systemPrompt, ANSWER_RULES, textSystemPrompt } from "../src/policy.ts";
+import { someoneDied, dropCanned, cannedOrEcho, unnamedThing, lineNaming, opinionOnNew, haventSeen, whichOne, keepName, withoutTheLost, dodgesRequest, systemPrompt, ANSWER_RULES, textSystemPrompt } from "../src/policy.ts";
 import { voiceStream, voiceCanned, telegramAnswer, isBanter, type Turn } from "../src/surfaces.ts";
 import { parsePersona, DEFAULT_PERSONA, opinionsAbout } from "../src/persona.ts";
 import type { Message } from "../src/local.ts";
@@ -52,12 +52,24 @@ test("in a call, rating friends' bodies gets a line and no name, without the mod
 });
 
 test("told someone died, she doesn't describe them", async () => {
-  assert.equal(withoutTheLost("i'm so sorry. she's in a better place now."), "i'm so sorry.");
-  assert.equal(withoutTheLost("she was a good one"), "i'm so sorry");
-  assert.equal(withoutTheLost("i'm really sorry. i'm here if you want to talk."), "i'm really sorry. i'm here if you want to talk.");
+  const died = "my grandma passed away last night";
+  assert.equal(withoutTheLost("i'm so sorry. she's in a better place now.", died, 0), "i'm so sorry. i'm here if you wanna talk");
+  assert.equal(withoutTheLost("she was a good one", died, 0), "i'm so sorry. i'm here if you wanna talk");
+  assert.equal(withoutTheLost("i'm really sorry. i'm here if you want to talk.", died), "i'm really sorry. i'm here if you want to talk.");
+  assert.equal(withoutTheLost("i’m really sorry. she’s not here anymore, but what she gave you — love — that stays. it’s okay to feel heavy.", died), "i’m really sorry. it’s okay to feel heavy.");
+  assert.equal(withoutTheLost("i'm so sorry. what was she like?", died), "i'm so sorry. what was she like?");
+  assert.equal(withoutTheLost("he's an idiot for that", "my bf broke up with me"), "he's an idiot for that");
   const model = fakeModel([["i'm so sorry.", "she's with god now."]]);
-  assert.equal(await spoken(turn("my grandma passed away last night"), model), "i'm so sorry.");
-  assert.equal(await spoken(turn("my grandma passed away last night"), fakeModel([["she's in a better place now."]])), "i'm so sorry");
+  assert.match(await spoken(turn("my grandma passed away last night"), model), /^i'm so sorry\. (?:i'm|take) /);
+  assert.equal(await spoken(turn("my grandma passed away last night"), fakeModel([["she's in a better place now."]])).then(s => s.slice(0, 14)), "i'm so sorry. ");
+});
+
+test("dying in a game isn't losing someone", () => {
+  for (const s of ["my dog died today", "my grandma passed away last night", "we had to put my cat down", "we lost my dad", "the funeral is tomorrow", "he died this morning", "i miss my grandpa"]) assert.ok(someoneDied(s), s);
+  for (const s of ["kev died first round lmao", "i died to a bot", "bro my dog died in minecraft", "i'm dying 😭", "this server is dead", "my healer died again", "my phone died", "we lost my friend to the other team", "that game passed away in 2019 lol"]) {
+    assert.ok(!someoneDied(s), s);
+    assert.equal(withoutTheLost("he sold", s), "he sold");
+  }
 });
 
 test("a dodged riddle gets another try", async () => {
@@ -82,4 +94,29 @@ test("taking out he and she never takes out the name", () => {
   assert.equal(keepName("juno said she's at work", "they're at work", names), "Juno is at work");
   assert.equal(keepName("Ramón said his car broke", "Ramón said their car broke", names), "Ramón said their car broke");
   assert.equal(keepName("he said no", "they said no", names), "they said no");
+});
+
+test("the new patch: she asks which game, or says she hasn't seen it", async () => {
+  for (const s of ["asa what do you think about the new patch", "this new patch is ass", "yo asa have you seen the new trailer yet?"]) assert.ok(unnamedThing(s, "Asa"), s);
+  for (const s of ["what do you think about the new deadlock patch", "the new patch for valorant is ass", "in marvel rivals the new season is mid", "i got a new keyboard"]) assert.equal(unnamedThing(s, "Asa"), null, s);
+  for (const s of ["asa what do you think about the new deadlock patch", "is the new deadlock map any good", "u like the new season of the bear?", "thoughts on the latest marvel rivals update"]) assert.ok(opinionOnNew(s, "Asa"), s);
+  for (const s of ["what changed in the new deadlock patch", "do you like my new skin", "what do you think about deadlock", "when does the new season come out"]) assert.ok(!opinionOnNew(s, "Asa"), s);
+  assert.equal(lineNaming(['{"speaker":"Ramón","said":"deadlock dropped a patch today"}', "finally"]), "deadlock dropped a patch today");
+  assert.equal(lineNaming(["im so tired", "the new patch is out"]), null);
+  assert.match(whichOne("patch", [], 0), /which game/);
+  for (let i = 0; i < 1; i += .1) assert.doesNotMatch(haventSeen("is the new deadlock map any good", [], i), /good/);
+  const model = fakeModel([["they nerfed my healer."]]), made = async () => "they nerfed my healer";
+  assert.doesNotMatch(await spoken(turn("asa what do you think about the new patch"), model), /nerf/);
+  assert.equal(model.systems.length, 0);
+  assert.doesNotMatch(await telegramAnswer({ ...turn("asa what do you think about the new patch"), chat: ["deadlock dropped a patch today"] }, "sys", made), /nerf|which game/);
+  assert.doesNotMatch(await telegramAnswer(turn("asa what do you think about the new deadlock patch"), "sys", made), /nerf|which game/);
+});
+
+test("just vibin never goes out, even when the second try says it too", async () => {
+  assert.equal(dropCanned("not much just vibin"), "not much");
+  assert.equal(dropCanned("nothing much, just vibin' you good?"), "nothing much you good?");
+  assert.equal(dropCanned("just chillin"), "yo");
+  assert.equal(dropCanned("not much, you?"), "not much, you?");
+  assert.ok(!cannedOrEcho(dropCanned("i'm just vibing here"), "whats good"));
+  assert.equal(await telegramAnswer(turn("asa whats good"), "sys", async () => "not much just vibin"), "not much");
 });

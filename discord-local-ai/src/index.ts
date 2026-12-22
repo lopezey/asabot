@@ -11,9 +11,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createServer } from "node:net";
 import { createHash } from "node:crypto";
 import { downsample, upsample, rms } from "./audio.ts";
-import { health, transcribe, synthesize, generate, chatReply, warmModel, unloadModel, describeImage, chatTimeoutMs, promptBudget, model as activeModel, setActiveModel, listInstalledModels, type Message } from "./local.ts";
+import { health, transcribe, synthesize, generate, chatReply, warmModel, unloadModel, primePrompt, describeImage, pictureTimeoutMs, chatTimeoutMs, promptBudget, model as activeModel, setActiveModel, listInstalledModels, type Message } from "./local.ts";
 import { shouldReply, cleanSpeech, cleanChatReply, stripBotMention, silenceMs, settleMs,
-  addressedToBot, followsUpBot, otherTags, pickOpenQuestion, stripLeadingAddress, asksToNameSomeone, turnNote, weirdMood, weirdMessage, bodyQuestion, weirdComeback, casualAngle, soundsRepeated, seriousMessage, asksHerTaste, asksAboutChat, emptyComeback, disagreesWithHer, peopleFacts, inventedReason, isOnlyName, guessesGender, friendMentioned, asksAboutFriend, friendFacts, noClue, knowsNothingOfYou, cannedOrEcho, reactsToHerPrompt, talksToHerPrompt, worthJoiningPrompt, openToAll, groupQuestion, plainlyToHer, pureReaction, emojiBack, toldToHush, hushedLine, mentioned, recitesInstructions, dodgesRequest, tagsPeople, withoutTheLost, FIRST_PERSON_PROMPT, dropAskerName, fixThey, strayScript, THEY_PROMPT, keepName, nameOnly, moreComing, type PersonFacts, joinReactionChance, parseReactionChoice, botMayReply, splitIntoBursts, typingDelayMs, shouldChimeIn, isSkip,
+  addressedToBot, followsUpBot, otherTags, pickOpenQuestion, stripLeadingAddress, asksToNameSomeone, turnNote, weirdMood, weirdMessage, bodyQuestion, weirdComeback, casualAngle, soundsRepeated, seriousMessage, asksHerTaste, asksAboutChat, emptyComeback, disagreesWithHer, peopleFacts, inventedReason, isOnlyName, guessesGender, friendMentioned, asksAboutFriend, friendFacts, noClue, knowsNothingOfYou, cannedOrEcho, reactsToHerPrompt, talksToHerPrompt, worthJoiningPrompt, openToAll, groupQuestion, plainlyToHer, pureReaction, emojiBack, toldToHush, hushedLine, mentioned, recitesInstructions, dodgesRequest, tagsPeople, opinionOnNew, dropCanned, withoutTheLost, FIRST_PERSON_PROMPT, dropAskerName, fixThey, strayScript, THEY_PROMPT, keepName, nameOnly, moreComing, type PersonFacts, joinReactionChance, parseReactionChoice, botMayReply, splitIntoBursts, typingDelayMs, shouldChimeIn, isSkip,
   spokenText, systemPrompt, textSystemPrompt, silverContext, helpText, type Mode, type Utterance } from "./policy.ts";
 import { audioReady, watchConnection } from "./connection.ts";
 import { AmphionCall } from "./amphion/call.ts";
@@ -31,7 +31,7 @@ import { profiles, profileBuildPrompt, parseProfileAnswer, sanitizeNotes, ground
 import { reactionLog, scanChannelReactions, type ReactableMessage } from "./reactlog.ts";
 import { pickRound, scoreRound, loadScores, saveScores, leaderboard } from "./whosaid.ts";
 import { butlerConfig, takeSnapshot, describeSnapshot, diffAlerts, newAlertMemory, asksAboutServer, type Snapshot } from "./butler.ts";
-import { voiceSystem, voiceStream, telegramSystem, telegramAnswer, type Turn } from "./surfaces.ts";
+import { voiceSystem, voiceStream, asksWhich, telegramSystem, telegramAnswer, type Turn } from "./surfaces.ts";
 import { TelegramBridge, parseLinks, type TelegramIncoming, type TelegramReply } from "./telegram.ts";
 import { currentConversation, toTurns, fitTurns, CONVERSATION_NOTE, type ChatLine } from "./conversation.ts";
 import { parseImagineIntent, generateComfyImage, planVisualRequest, extractEmbeddedImagine, asksForVisual, conversationContext, ImageCooldownError, ImageRefusedError, sexualImageRequest } from "./comfy.ts";
@@ -289,8 +289,9 @@ class Call {
     let playback=Promise.resolve();
     try {
       const combinedSaid=turns.map(t=>t.text).join(" ");
-      const searchResults=!isTestRun&&needsWebSearch(combinedSaid)?await webSearch(combinedSaid,signal):[];
-      const turn:Turn={name,speaker:turns.at(-1)!.name,said:combinedSaid,recent:recentOwn,opinions:persona.about(combinedSaid)};
+      const chat=this.memory.slice(0,-1).map(m=>m.content);
+      const searchResults=!isTestRun&&!opinionOnNew(combinedSaid,name)&&needsWebSearch(combinedSaid)?await webSearch(combinedSaid,signal):[];
+      const turn:Turn={name,speaker:turns.at(-1)!.name,said:combinedSaid,recent:recentOwn,opinions:persona.about(combinedSaid),chat};
       const sys=voiceSystem(turn,(isTestRun?"":store.memoryPromptSection(name,{said:combinedSaid})+(store.styleEnabled?corpus.promptSection(combinedSaid,{k:6}):""))+formatSearchContext(searchResults),
         isTestRun?"":store.stylePromptSection("voice",corpus.size<200));
       for await(const chunk of voiceStream(turn,sys,this.memory,signal)){
@@ -501,7 +502,9 @@ async function handle(i:ChatInputCommandInteraction){
       if(!bridge){
         const local=await health();
         if(!local.voices.includes(process.env.VOICE||"af_heart"))throw Error("Unknown configured VOICE.");
-        void warmModel().catch(()=>console.warn("Could not preload the conversation model."));
+        // Calls have their own instructions: she reads them while she's joining.
+        void primePrompt(voiceSystem({name,speaker:"",said:"",recent:[],opinions:[]},"",isTestRun?"":store.stylePromptSection("voice",corpus.size<200)))
+          .catch(()=>console.warn("Could not preload the conversation model."));
       }
       conn=joinVoiceChannel({guildId:channel.guild.id,channelId:channel.id,adapterCreator:channel.guild.voiceAdapterCreator,selfDeaf:false,selfMute:false});
       conn.on("error",err=>console.error("Voice error:",err.message));
@@ -958,7 +961,7 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       const visionImg=imageAttUrl?await fetchImageAsBase64(imageAttUrl):null;
       let picture:string|undefined;
       if(visionImg&&imageAttUrl){
-        picture=await describeImage(visionImg.base64,said,AbortSignal.timeout(45000)).catch(err=>{
+        picture=await describeImage(visionImg.base64,said,AbortSignal.timeout(pictureTimeoutMs)).catch(err=>{
           console.error("Image description failed:",(err as Error).message);return undefined;
         });
         if(picture)notePicture(ownImageAtt?msg.id:ref?.id,picture);
@@ -969,7 +972,8 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       // Her own taste, her friends and what was said in here aren't on the web.
       const knownNames=[...new Set([...others.map(l=>l.speaker),...[...memberNames.values()].map(m=>m.name),
         ...(msg.guild??client.guilds.cache.get(guildId!))?.members.cache.filter(m=>!m.user.bot).map(m=>m.displayName)??[]])].filter(Boolean);
-      const lookItUp=!asksHerTaste(said)&&!asksAboutChat(said)&&!friendMentioned(said,knownNames);
+      const somethingNew=!chimeIn&&!fromBot&&!visionImg&&!replyingTo&&opinionOnNew(said,name);
+      const lookItUp=!somethingNew&&!asksHerTaste(said)&&!asksAboutChat(said)&&!friendMentioned(said,knownNames);
       const searchResults=!isTestRun&&!serverInfo&&lookItUp&&needsWebSearch(said)?await webSearch(said):[];
       const now=Date.now();
       for(const [key,thread] of chatThreads){
@@ -1012,7 +1016,9 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
         opinionsPrompt(opinions)+(chimeIn?CHIME_NOTE:"")+
         (chimeIn?(groupQuestion(said)?`\n${speaker} asked the group: "${said.slice(0,200)}". Answer it with one real, specific pick or opinion of yours.`:""):turnNote({speaker,said,replyingTo,taggedIn:!!bareReplying,afterHers,overheard:batch?.overheard,chat:conversation},name));
       // Everyday banter gets a random way of responding; real questions and lookups are left alone.
-      const banter=!chimeIn&&!allowVisual&&!visionImg&&!serverInfo&&!searchResults.length&&!catchupContext&&!bareReplying&&
+      // "the new patch": which game, or she hasn't seen it. Left to the model she made up what changed.
+      const vague=somethingNew?asksWhich({name,speaker,said,recent:recentOwn,opinions:[],chat:history.map(m=>m.content)}):null;
+      const banter=!vague&&!chimeIn&&!allowVisual&&!visionImg&&!serverInfo&&!searchResults.length&&!catchupContext&&!bareReplying&&
         !weirdMessage(said)&&!asksToNameSomeone(said)&&!asksAboutChat(said)&&!about&&casualTurn(said,"ok");
 
       // Words she keeps reusing across recent replies ("chopped" every time): tell her to give them a rest.
@@ -1031,7 +1037,7 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       const heat=asksAboutChat(said)?0:task?0.3:undefined;
       // Asked about a friend she has nothing on: no point asking the model to admit it.
       const nothingOn=about&&!about.said.length&&!about.notes.length;
-      let rawReply=nothingOn?(about.name===speaker?knowsNothingOfYou(recentOwn):noClue(about.name,recentOwn)):
+      let rawReply=nothingOn?(about.name===speaker?knowsNothingOfYou(recentOwn):noClue(about.name,recentOwn)):vague?vague:
         await chatReply(prompt(replySys),within(chatTimeoutMs),false,heat);
       const searchReq=rawReply.match(/^\s*\[\[\s*SEARCH\s*:\s*([^\]]+?)\s*\]\]\s*$/i);
       let answerSys=replySys;
@@ -1076,7 +1082,7 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       // Compare only casual drafts. Never shorten or replace a substantive answer for style.
       const compare=group && !allowVisual && !visionImg && !searchResults.length && !catchupContext &&
         banter && casualTurn(said,out) ? group : undefined;
-      const repeated=repeats(out);
+      const repeated=!vague&&repeats(out);
       const rerank=compare && (preferences.count>0 || (compare.ready && compare.score(out)<compare.cutoff));
       if(repeated||rerank){
         const avoid=reusedWords(out,overused,said);
@@ -1093,6 +1099,7 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
         // Someone who talked to her always gets an answer, even one she's used before.
         else if(allLinesCopied(out,shownLines))out=chimeIn||!allLinesCopied(out,earlierLines)?"":out;
       }
+      out=dropCanned(out);
       // Nobody's profile says he or she, so when she guesses, the line is rewritten with "they".
       const heard=[...conversation.map(l=>l.text),said,replyingTo?.said,...profileIds.flatMap(id=>(profiles.get(id)?.notes||[]).map(n=>n.text))].join(" ");
       const neutral=async(text:string)=>{
@@ -1136,7 +1143,7 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       // Cleaning can leave nothing behind, but someone who talked to her always gets an answer.
       if(!out&&!chimeIn)out=draft||cleanChatReply(rawReply)||"lol";
       // Nothing below changes the text anymore, so this is the last word on it.
-      if(out&&seriousMessage(said))out=withoutTheLost(out);
+      if(out)out=withoutTheLost(out,said);
       if(hasSlur(out)||recites(out))out=chimeIn?"":insteadOfSlur();
       if(!out||(chimeIn&&isSkip(out))){
         if(!chimeIn)console.warn("Dropped an empty or copied reply to:",said.slice(0,120));
@@ -1582,7 +1589,7 @@ async function telegramReply(m:TelegramIncoming):Promise<TelegramReply>{
     const photo=m.photoUrl?await fetchImageAsBase64(m.photoUrl):null;
     let picture:string|undefined;
     if(photo){
-      picture=await describeImage(photo.base64,said||"What's going on in this image?",AbortSignal.timeout(45000)).catch(err=>{
+      picture=await describeImage(photo.base64,said||"What's going on in this image?",AbortSignal.timeout(pictureTimeoutMs)).catch(err=>{
         console.error("Telegram image description failed:",(err as Error).message);return undefined;
       });
     }
@@ -1608,12 +1615,13 @@ async function telegramReply(m:TelegramIncoming):Promise<TelegramReply>{
       }
     }
     const serverInfo=await serverContextFor(said,m.discordUserId);
-    const searchResults=!serverInfo&&!asksHerTaste(said)&&!asksAboutChat(said)&&needsWebSearch(said)?await webSearch(said):[];
+    const chat=thread.map(m=>m.content);
+    const searchResults=!serverInfo&&!opinionOnNew(said,name)&&!asksHerTaste(said)&&!asksAboutChat(said)&&needsWebSearch(said)?await webSearch(said):[];
     const learnStyle=store.styleEnabled;
     const examples=learnStyle?corpus.examplesFor(said):{section:"",lines:[] as string[]};
     const group=learnStyle?corpus.styleModel():undefined;
     const style=(group?(group.prompt()||store.stylePromptSection("text",false)):"")+store.emojiPromptHint();
-    const turn:Turn={name,speaker,said,recent:recentOwn,opinions:persona.about(said),afterHers:thread.at(-1)?.role==="assistant"};
+    const turn:Turn={name,speaker,said,recent:recentOwn,opinions:persona.about(said),afterHers:thread.at(-1)?.role==="assistant",chat};
     const sys=telegramSystem(turn,store.memoryPromptSection(name,{userId:m.discordUserId,speaker,dm:true,said,people:[speaker]})+await knownPeopleSection([m.discordUserId],m.discordUserId)+examples.section+formatSearchContext(searchResults)+serverInfo,style);
     // Runs her model once, looking something up first if she asks to.
     const ask=async(system:string,heat?:number)=>{
@@ -1790,6 +1798,8 @@ async function registerCommands(guild:import("discord.js").Guild){
   }catch(err){console.error("Command registration failed:",(err as Error).message)}
 }
 client.once(Events.ClientReady,c=>{
+  // Her rules take about 10 seconds to read on a server without a graphics card: do it before anyone asks.
+  if(!bridge&&!isTestRun)void primePrompt(textSystemPrompt(name,false,"","")).catch(()=>console.warn("Could not read her instructions ahead of time."));
   const guild=c.guilds.cache.get(guildId);
   if(guild) return void registerCommands(guild);
   console.log("Waiting for the bot to be added to the configured server. Use this Discord link:");

@@ -354,12 +354,70 @@ export function asksForAction(text:string):boolean{
 }
 // Told someone died, she described the person she never knew ("she's in a better place now").
 const ABOUT_THE_LOST=/\b(?:better\s+place|with\s+god|in\s+heaven|watching\s+over|looking\s+down|(?:she|he|they)(?:['’](?:s|re|ll)|\s+(?:is|are|was|were|will))\s+(?:not\s+gone|with\s+(?:you|us|god)|at\s+peace|resting|missed|lucky|a\s+good|proud|smiling|always)|was\s+a\s+good\s+(?:one|person|soul|woman|man)|rest\s+(?:easy|in\s+peace)|the\s+love\s+stays|every\s+good\s+memory)\b/i;
-/** Drops the sentences about who they lost; something kind is always left. */
-export function withoutTheLost(reply:string):string{
-  const kept=reply.split(/(?<=[.!?…])\s+|\n+/).filter(s=>s.trim()&&!ABOUT_THE_LOST.test(s));
-  return kept.join(" ").trim()||"i'm so sorry";
+const LOVED="(?:mom|mum|mama|dad|papa|mother|father|parents?|grand\\w+|nana|abuel[ao]|brother|bro|sister|sis|son|daughter|baby|uncle|aunt|tia|tio|cousin|wife|husband|gf|bf|girlfriend|boyfriend|(?:best\\s+)?friend|dog|cat|puppy|kitten|pet)";
+const SOMEONE_DIED=new RegExp("\\b(?:passed\\s+away|funeral|miscarr\\w*|my\\s+"+LOVED+"\\s+(?:just\\s+|has\\s+|is\\s+)?(?:died|dying|dead|passed)|(?:lost|bur(?:y|ied|ying))\\s+my\\s+"+LOVED+
+  "|put\\s+(?:him|her|my\\s+"+LOVED+")\\s+down|(?:he|she)\\s+(?:died|passed)\\s+(?:today|yesterday|last\\s+(?:night|week|month|year)|this\\s+(?:morning|week))|(?:(?:really|still)\\s+)?miss\\s+my\\s+(?:late\\s+)?(?:grand\\w+|nana|abuel[ao])|still\\s+miss\\s+(?:him|her))\\b","i");
+/** Dying in a game, or laughing about it, isn't losing someone. */
+const NOT_A_LOSS=/\b(?:lol|lmf?ao\w*|haha\w*|game|minecraft|match|round|ranked|boss|respawn\w*|lobby|queue|other\s+team|store|mall|hardcore)\b|💀|🤣|😂/iu;
+export function someoneDied(said:string):boolean{return SOMEONE_DIED.test(said)&&!NOT_A_LOSS.test(said)}
+/** A line about who they lost. Asking about them, or offering to talk about them, is fine. */
+export function aboutTheLost(line:string, said:string):boolean{
+  return someoneDied(said)&&(ABOUT_THE_LOST.test(line)||(/\b(?:she|he)\b/i.test(line)&&!/\?\s*$/.test(line)));
 }
-export function aboutTheLost(text:string):boolean{return ABOUT_THE_LOST.test(text)}
+/** Drops those lines; something kind is always left. */
+export function withoutTheLost(reply:string, said:string, random=Math.random()):string{
+  if(!someoneDied(said))return reply;
+  const kept=reply.split(/(?<=[.!?…])\s+|\n+/).filter(s=>s.trim()&&!aboutTheLost(s,said));
+  const left=kept.join(" ").trim()||"i'm so sorry.";
+  // That can leave three words. Someone who just lost somebody gets a little more than that.
+  if(left.endsWith("?")||left.split(/\s+/).length>7||/\b(?:here|talk|alone|need|love)\b/i.test(left))return left;
+  return left.replace(/([^.!?…])$/,"$1.")+" "+at(["i'm here if you wanna talk","i'm here, whatever you need","take all the time you need","i'm around if you don't wanna be alone rn"],random);
+}
+
+// ---- "the new patch", with no game named: she made up what changed in it, or searched for a random game's. ----
+const THING="patch(?:es)?|update|season|episode|ep|trailer|dlc|expansion|map|skin|character|hero|movie|chapter|album";
+const NEW_THING=new RegExp("\\b(?:the|that|this|da)\\s+(?:new|newest|latest|last|recent)\\s+("+THING+")s?\\b","i");
+const NAMES_NOTHING=new Set(("what whats what's do does did you u ur your think thinking thought thoughts about of on opinion take is are was were it its it's any good bad great mid ass trash shit fire peak cooked "+
+  "like love hate see seen saw play played playing try tried yet how hows how's so fr tho though rn bro yo hey dude man and i me my we us have has had been just really actually lowkey honestly tbh rate a an to in "+
+  "that thats that's this with up feel feeling feels excited hyped ready for out not no yes still too even here guys anyone everyone").split(" "));
+/** "what do you think about the new patch" -> "patch"; null once anything says which one. */
+export function unnamedThing(said:string, botName:string):string|null{
+  const m=said.match(NEW_THING);
+  if(!m)return null;
+  const rest=said.replace(m[0]," ").toLowerCase().replace(/’/g,"'").match(/[\p{L}\p{N}']+/gu)||[];
+  return rest.every(w=>NAMES_NOTHING.has(w)||w===botName.toLowerCase())?m[1]!.toLowerCase():null;
+}
+/** The last thing said about one in the chat ("deadlock dropped a patch today"), so she needn't ask which. */
+export function lineNaming(lines:string[]):string|null{
+  const about=new RegExp("\\b(?:"+THING+")s?\\b","i");
+  const said=lines.map(l=>{try{return String((JSON.parse(l) as {said?:string}).said??l)}catch{return l}});
+  // "the new patch is out" doesn't say which either.
+  return said.reverse().find(l=>about.test(l)&&!unnamedThing(l,""))||null;
+}
+/** She knows which one, but nothing about it. Given the headlines of a search she still made up what changed. */
+export function haventSeen(said="", recent:string[]=[], random=Math.random()):string{
+  const lines=["havent looked at it yet","idk havent seen it yet","havent checked it out yet","no clue i havent gotten to it yet"];
+  // Asked if it's any good, she doesn't ask them the same thing back.
+  if(!/\b(?:good|bad|mid|ass|trash|fire|peak|fun|worth)\b/i.test(said))lines.push("havent looked at it yet, is it any good","is it good or did they ruin it again","idk havent seen it yet, what changed");
+  return at(unused(lines,recent,l=>l),random);
+}
+const NEWEST=new RegExp("(?<!\\b(?:my|our|his|her|their|ur|your|a)\\s+)\\b(?:new|newest|latest)\\s+(?:[\\p{L}\\p{N}'’&:.-]+\\s+){0,4}?(?:"+THING+")s?\\b","iu");
+const ASKS_OPINION=/\b(?:think|thinking|feel|feeling|thoughts|opinion|rate)\b|\b(?:is|are|was)\b.*\b(?:good|bad|mid|ass|trash|fire|peak|fun|worth)\b|\b(?:u|you)\s+(?:like|liking|see|seen|try|tried|play|played|watch|watched)\b/i;
+/** Asked what she makes of something new, named or not. What changed in it is a question for the web. */
+export function opinionOnNew(said:string, botName:string):boolean{
+  return !!unnamedThing(said,botName)||(NEWEST.test(said)&&ASKS_OPINION.test(said)&&!/\b(?:chang\w*|notes|when|who|release\w*)\b/i.test(said));
+}
+export function whichOne(thing:string, recent:string[]=[], random=Math.random()):string{
+  const lines=/^(?:patch|patches|update|map|skin|character|hero|dlc|expansion)$/.test(thing)?["which game","patch for what".replace("patch",thing),"new "+thing+" for what game","u gotta tell me which game","for what"]:
+    ["which one","new "+thing+" of what","of what","u gotta tell me which one","what are we talking about"];
+  return at(unused(lines,recent,l=>l),random);
+}
+
+/** "not much just vibin" -> "not much", for when a second try says it again. */
+export function dropCanned(reply:string):string{
+  const left=reply.replace(/[,\s]*(?:\b(?:i['’]?m|been)\s+)?\bjust\s+(?:vib|chill)in['’g]*(?:\s+(?:here|rn|bro|tbh|out))*(?![\p{L}])/giu,"").replace(/^[\s,.!-]+/,"").trim();
+  return left===reply.trim()?reply:left||"yo";
+}
 /** Asked for a riddle or a quiz question, she said she wasn't doing it ("i'm not a riddle"). */
 export function dodgesRequest(reply:string, said:string):boolean{
   return /\b(?:riddle|trivia|quiz\s+me)\b/i.test(said)&&!reply.includes("?");
@@ -405,6 +463,7 @@ export function turnNote(m:{speaker:string;said:string;replyingTo?:{speaker:stri
       (missing?`Nothing from ${missing} is in there, so you don't know: say you didn't see ${missing} say anything. Don't guess a time, a place or a quote.`:
       "Find it there and answer with the name or the thing they're asking for, using names instead of he or she, and adding no details that aren't there. If it isn't there, say you missed it.");
   }
+  if(opinionOnNew(m.said,botName))out+="\nYou haven't looked at it yet, so you don't know what's in it.";
   if(asksForAction(m.said))out+="\nThey asked you to do it, so do it yourself right now and give the actual result. Don't tell them how to do it.";
   if(words.length)out+=`\nIn their message, ${words.join(", ")}.`;
   return out;
