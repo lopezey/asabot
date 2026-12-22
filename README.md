@@ -10,7 +10,7 @@
     <img src="https://img.shields.io/badge/Python-3.11-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.11" />
     <img src="https://img.shields.io/badge/.NET-8_Tray_App-512BD4?style=flat-square&logo=dotnet&logoColor=white" alt=".NET 8" />
     <img src="https://img.shields.io/badge/Docker-GHCR_CPU_%26_GPU-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker" />
-    <img src="https://img.shields.io/badge/Tests-150_Passing-2ea44f?style=flat-square" alt="150 Tests Passing" />
+    <img src="https://img.shields.io/badge/Tests-165_Passing-2ea44f?style=flat-square" alt="165 Tests Passing" />
   </p>
 
   <p>
@@ -38,6 +38,9 @@
 | **Group Style Learning** | Auto-scans channel history into a TF-IDF phrasing corpus (`corpus.jsonl`) and style profile (`store.json`) to mirror your server's cadence, slang, and emoji rate. |
 | **Asa Wrapped** | `/wrapped` recaps any month or year from the saved chat: top yappers, signature words, top reactions, the most-reacted message (pictures included, reposted with the recap) and roast awards. Posts itself on the 1st of each month (and a yearly one on January 1st) when `WRAPPED_CHANNEL_ID` is set. |
 | **Who Said It?** | `/whosaid` quotes a real line from a public channel; people guess the author with buttons. 2 points for the first right guess, 1 after, with a saved leaderboard. |
+| **Reminders** | "asa remind me at 8 to queue", "in 20 min", "every monday at 9": she answers with the time and pings you then, where you asked (channel, DM, Telegram, or the call's chat). Ask "what are my reminders" or cancel one. They survive restarts, and ones from a DM never come up in the server. |
+| **Birthdays** | Tell her yours in the server ("asa my birthday is march 3") or use `/birthday`, and she posts something that day. Only you can set yours, and she never asks for the year. |
+| **Patch Alerts** | Off until someone with Manage Server adds a game and picks a channel with `/patches`. When that game gets a new patch she posts a short take from the real notes, with the link. Works for games on Steam, plus Minecraft (Java), Valorant, League and Overwatch. |
 | **Server Butler** | On Unraid she watches disks (temperature, space, errors), parity checks and Docker containers, and DMs you (only you) when something changes. Ask her "is plex down?" or "what's eating my ram?", or run `/server`. Read-only. |
 | **Her Own Opinions** | Favorites and hot takes live in `data/persona.txt`, one per line, so they stay the same between conversations. Edits apply right away. Asked for a favorite that isn't there, she picks one and writes it down. |
 | **Friend Profiles** | She slowly gets to know each person from what they say in public channels (never DMs): what they're into, their role in the group, running jokes, how they like to be treated, what's going on with them. She uses it to make replies and roasts specific and, now and then, to ask how something went. Every note has to be about something they keep coming back to and is checked against what they really wrote. Health, sexuality, religion, politics, race, money, family, relationships, names, schools, locations and drugs are never kept. `/profile` shows each person their notes, deletes any, or opts out. |
@@ -81,6 +84,10 @@ flowchart LR
 │   │   ├── policy.ts         # Prompts, turn-taking, barge-in & disambiguation rules
 │   │   ├── wrapped.ts        # Asa Wrapped monthly/yearly recaps
 │   │   ├── whosaid.ts        # "Who said it?" game and leaderboard
+│   │   ├── planner.ts        # Reminders and birthdays
+│   │   ├── when.ts           # Reads times like "tmrw at 5"
+│   │   ├── patches.ts        # Official patch notes from Steam, Riot, Blizzard and Mojang
+│   │   ├── patchalerts.ts    # Posts about new patches (off by default)
 │   │   ├── butler.ts         # Unraid disk, parity & Docker watcher
 │   │   ├── telegram.ts       # Telegram long-polling bridge
 │   │   ├── persona.ts        # Her own opinions (data/persona.txt)
@@ -92,7 +99,7 @@ flowchart LR
 │   ├── launcher/             # .NET 8 Windows tray app (Asa.csproj, Program.cs, asa.ico)
 │   ├── tools/                # Style training, backfill, meme captioning & voice ref scripts
 │   ├── Dockerfile            # Single-container Linux image (:cpu & :latest)
-│   └── tests/                # 150 automated unit & integration tests
+│   └── tests/                # 165 automated unit & integration tests
 ├── docker-compose.yml        # Multi-service Docker Compose setup
 ├── Start Asa.cmd             # Windows direct launcher
 ├── Train Asa.cmd             # Launch local style trainer UI
@@ -119,6 +126,8 @@ flowchart LR
 | `/status` | Show voice connection state, active voice/mode, and reply latency |
 | `/wrapped` | Asa Wrapped for last month, this month, this year, or any past year |
 | `/whosaid` | Play a round of Who Said It?, or show the leaderboard |
+| `/birthday` | Set or remove your birthday, see everyone's, or pick the channel for them (Manage Server) |
+| `/patches` | Patch alerts: add or remove games, turn on in this channel, or turn off (Manage Server) |
 | `/server` | Home server status: disks, parity, containers and RAM (owner only) |
 | `/help` | How to talk to Asa and what each command does (only you see it) |
 | `/profile` | See what Asa has picked up about you, delete a note, clear it all, or opt out (only you see it) |

@@ -56,6 +56,8 @@ export function parseLinks(raw: string | undefined): Map<number, string> {
 }
 
 export class TelegramBridge {
+  /** For what she says first, like a reminder. */
+  async send(chatId: number, text: string): Promise<void> { await this.call("sendMessage", { chat_id: chatId, text: text.slice(0, 4000) }); }
   private offset = 0;
   private stopped = false;
   private readonly api: string;

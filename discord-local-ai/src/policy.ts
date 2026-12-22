@@ -1,5 +1,5 @@
 export type Mode = "social" | "active" | "name";
-export interface Utterance { name: string; text: string }
+export interface Utterance { name: string; text: string; id?: string }
 export const silenceMs=220;
 export const settleMs=15;
 export function spokenText(text:string,botName:string) {
@@ -755,11 +755,15 @@ export function helpText(botName:string, opts:{owner?:boolean; voiceBridge?:bool
     "- DM her for a one-on-one chat. Voice notes and pictures work too.",
     "- Ask for a picture or meme in plain words (\"draw a frog in a hoodie\"), or send a picture and ask her to restyle it.",
     "- Tell her \"remember that ...\" and she'll keep it in mind.",
+    "- \"remind me at 8 to queue\", \"in 20 min\", \"every monday at 9\". Ask \"what are my reminders\" or tell her to cancel one.",
+    "- Tell her your birthday in the server and she'll post something that day.",
     "",
     "**Commands**",
     "`/imagine` make a picture, or restyle one you attach",
     "`/wrapped` a recap of the chat: last month, this month, this year, or a past year",
     "`/whosaid` guess who wrote a real line from the chat (`action:Leaderboard` for scores)",
+    "`/birthday` set or remove your birthday, or see everyone's",
+    "`/patches` a post when a game gets a new patch (needs Manage Server)",
     "`/memory` see, add or delete what she remembers",
     "`/profile` see what she's picked up about you, delete any of it, or opt out",
     "`/style` her chat style, and `Opt out` if you don't want her learning from your messages",

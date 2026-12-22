@@ -120,3 +120,9 @@ test("just vibin never goes out, even when the second try says it too", async ()
   assert.ok(!cannedOrEcho(dropCanned("i'm just vibing here"), "whats good"));
   assert.equal(await telegramAnswer(turn("asa whats good"), "sys", async () => "not much just vibin"), "not much");
 });
+
+test("a reminder asked for in a call is confirmed without the model", async () => {
+  const out: string[] = [];
+  for await (const p of voiceStream({ ...turn("asa remind me at eight to queue"), ready: "got u, at 8 pm" }, "", [], AbortSignal.timeout(1000), async function* () { throw Error("asked the model"); })) out.push(p);
+  assert.deepEqual(out, ["got u, at 8 pm"]);
+});

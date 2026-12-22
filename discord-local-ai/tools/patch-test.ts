@@ -12,7 +12,7 @@ import { notesFor, telegramAnswer, telegramSystem, type Turn } from "../src/surf
 const asked: [string, string?][] = [
   ["asa what changed in the new deadlock patch"], ["asa what do you think about the new patch", "deadlock dropped a patch today"],
   ["what got nerfed in the new valorant patch"], ["asa did vayne get buffed in league"], ["whats in the latest marvel rivals update"],
-  ["asa did they nerf haze in deadlock"], ["any new overwatch patch"], ["whats new in the tf2 update"], ["thoughts on the new helldivers patch"], ["what changed in the latest minecraft update"]
+  ["asa did they nerf haze in deadlock"], ["any new overwatch patch"], ["whats new in the tf2 update"], ["thoughts on the new helldivers patch"], ["what changed in the latest minecraft update"], ["whats new in the fortnite update"]
 ];
 await warmModel();
 for (const [said, before] of asked) {

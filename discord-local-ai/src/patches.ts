@@ -12,7 +12,13 @@ const BROWSER_UA = {
 /** How much of the notes she's shown. A server without a graphics card reads about 100 of these letters a second. */
 const SHOWN = 1500;
 
-export interface PatchNotes { game: string; title: string; date: string; text: string }
+export interface PatchNotes {
+  game: string; title: string; date: string; text: string;
+  /** Where to read them. */
+  url?: string;
+  /** Only a line or two on its own: a hotfix nobody needs to be told about. */
+  tiny?: boolean;
+}
 
 // "any updates on dinner" isn't about a game, so "update" needs a "new" or "latest" with it, or a game we know.
 const PATCH_WORD = /\b(?:patch(?:es|\s*notes)?|hotfix(?:es)?|balance\s+changes?|change\s*log|nerf(?:s|ed|ing)?|buff(?:s|ed|ing)?|(?:new|newest|latest|last|recent|today'?s)\s+(?:[\p{L}\p{N}'’&:.-]+\s+){0,4}?updates?(?!\s+(?:on|about|from)))\b/iu;
@@ -77,15 +83,15 @@ export function steamText(contents: string): string {
   return plain(contents.replace(/\{STEAM_CLAN(?:_LOC)?_IMAGE\}\S*/g, " ").replace(/\[\/?(?:p|list|olist|h\d|\*|tr)(?:[ =][^\]]*)?\]/gi, "\n").replace(/\[\/?[a-z0-9*]+(?:[ =][^\]]*)?\]/gi, " ").replace(/\\([[\]])/g, "$1").replace(/https?:\/\/\S+/g, " "));
 }
 
-interface SteamItem { title?: string; date?: number; contents?: string }
+interface SteamItem { gid?: string; title?: string; date?: number; contents?: string }
 /** The newest announcement that is patch notes; a tiny hotfix comes with the one before it. */
 export function newestPatch(game: string, items: SteamItem[]): PatchNotes | null {
   const isPatch = (n: SteamItem) => /\b(?:patch|update[ds]?|hotfix|notes|version|balance|change\s?log)\b|\b\d+\.\d+\.\d+\b/i.test(n.title || "") && !/\b(?:dev(?:eloper)?\s+(?:blog|vision)|anti-?cheat|sale)\b/i.test(n.title || "");
-  const patches = items.filter(n => n.contents && isPatch(n)).map(n => ({ title: n.title!, date: new Date((n.date || 0) * 1000).toISOString().slice(0, 10), text: steamText(n.contents!) }));
+  const patches = items.filter(n => n.contents && isPatch(n)).map(n => ({ ...(n.gid ? { url: n.gid } : {}), title: n.title!, date: new Date((n.date || 0) * 1000).toISOString().slice(0, 10), text: steamText(n.contents!) }));
   const [first, second] = patches;
   if (!first) return null;
-  if (first.text.length < 400 && second) return { game, title: `${first.title}, and before it ${second.title} (${second.date})`, date: first.date, text: first.text + "\n" + second.title + ":\n" + second.text };
-  return { game, ...first };
+  if (first.text.length < 400 && second) return { game, tiny: true, ...(first.url ? { url: first.url } : {}), title: `${first.title}, and before it ${second.title} (${second.date})`, date: first.date, text: first.text + "\n" + second.title + ":\n" + second.text };
+  return { game, ...first, ...(first.text.length < 400 ? { tiny: true } : {}) };
 }
 
 /** The part of the notes a question is about: around what they named, or else the first changes. */
@@ -108,11 +114,12 @@ export function relevantPart(notes: PatchNotes, said: string): { text: string; n
 
 async function fromPage(game: string, signal: AbortSignal): Promise<PatchNotes | null> {
   const page = PAGES[game]!;
-  let html = await get(page.list, signal, BROWSER_UA);
+  let html = await get(page.list, signal, BROWSER_UA), url = page.list;
   if (page.link) {
     const link = html.match(page.link)?.[0];
     if (!link) return null;
-    html = await get(new URL(link, page.list).href, signal, BROWSER_UA);
+    url = new URL(link, page.list).href;
+    html = await get(url, signal, BROWSER_UA);
   }
   html = html.match(/<main\b[\s\S]*<\/main>/i)?.[0] || html;
   let title = plain(html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1] || "").slice(0, 120), text = plain(html);
@@ -124,7 +131,39 @@ async function fromPage(game: string, signal: AbortSignal): Promise<PatchNotes |
     title = plain(own.match(/<h3[^>]*>([\s\S]*?)<\/h3>/i)?.[1] || ""); text = plain(own);
   }
   const date = html.match(/\b20\d\d-\d\d-\d\d(?=T)/)?.[0] || (d => Number.isNaN(d.getTime()) ? "" : d.toISOString().slice(0, 10))(new Date((title.match(/[A-Z][a-z]+ \d{1,2}, 20\d\d/)?.[0] || "") + " UTC"));
-  return { game, title: title || game + " patch notes", date, text };
+  return { game: { valorant: "Valorant", overwatch: "Overwatch" }[game] || "League of Legends", title: title || game + " patch notes", date, text, url };
+}
+
+/** From the notes Mojang's own launcher shows. Real releases only, not the weekly test versions. */
+async function minecraft(sig: AbortSignal): Promise<PatchNotes | null> {
+  const base = "https://launchercontent.mojang.com/v2/";
+  const { entries = [] } = JSON.parse(await get(base + "javaPatchNotes.json", sig)) as { entries?: { title: string; type: string; date: string; contentPath: string }[] };
+  const two = entries.filter(e => e.type === "release").sort((a, b) => b.date.localeCompare(a.date)).slice(0, 2);
+  const [first, second] = await Promise.all(two.map(async e => ({ title: e.title, date: e.date.slice(0, 10), text: steamText((JSON.parse(await get(base + e.contentPath, sig)) as { body?: string }).body || "") })));
+  if (!first?.text) return null;
+  const url = "https://www.minecraft.net/en-us/article/" + first.title.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  if (first.text.length < 400 && second) return { game: "Minecraft", tiny: true, url, title: `${first.title}, and before it ${second.title} (${second.date})`, date: first.date, text: first.text + "\n" + second.title + ":\n" + second.text };
+  return { game: "Minecraft", ...first, url };
+}
+/** The newest patch of the first of these that is a game with notes she can read. */
+async function lookUp(guesses: string[], sig: AbortSignal): Promise<PatchNotes | null> {
+  if (guesses.some(g => /^minecraft(?:\s+java(?:\s+edition)?)?$/.test(g))) return minecraft(sig);
+  const page = guesses.find(g => PAGES[g]);
+  if (page) return fromPage(page, sig);
+  const apps = await Promise.all(guesses.map(async g => {
+    const store = JSON.parse(await get("https://store.steampowered.com/api/storesearch/?l=english&cc=US&term=" + encodeURIComponent(g), sig));
+    return pickSteamApp(store, g);
+  }).map(p => p.catch(() => null)));
+  const app = apps.find(Boolean);
+  if (!app) return null;
+  const news = JSON.parse(await get(`https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/?appid=${app.id}&count=8&maxlength=0&format=json&feeds=steam_community_announcements`, sig));
+  const notes = newestPatch(app.name, news.appnews?.newsitems || []);
+  return notes?.url ? { ...notes, url: `https://store.steampowered.com/news/app/${app.id}/view/${notes.url}` } : notes;
+}
+/** The newest patch of a game someone named outright, read fresh. Throws when it can't be reached. */
+export async function latestPatch(game: string, signal: AbortSignal = AbortSignal.timeout(15_000)): Promise<PatchNotes | null> {
+  const typed = game.trim().toLowerCase();
+  return lookUp([...new Set([...gameGuesses(NICKNAMES.some(([re]) => re.test(typed)) ? typed : ""), typed])], signal);
 }
 
 const cache = new Map<string, { at: number; notes: PatchNotes | null }>();
@@ -137,20 +176,7 @@ export async function patchNotes(said: string, before: string | null = null, sig
   if (!guesses.length) return null;
   if (known && Date.now() - known.at < 30 * 60_000) return known.notes;
   try {
-    let notes: PatchNotes | null = null;
-    const page = guesses.find(g => PAGES[g]);
-    if (page) notes = await fromPage(page, sig);
-    else {
-      const apps = await Promise.all(guesses.map(async g => {
-        const store = JSON.parse(await get("https://store.steampowered.com/api/storesearch/?l=english&cc=US&term=" + encodeURIComponent(g), sig));
-        return pickSteamApp(store, g);
-      }).map(p => p.catch(() => null)));
-      const app = apps.find(Boolean);
-      if (app) {
-        const news = JSON.parse(await get(`https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/?appid=${app.id}&count=8&maxlength=0&format=json&feeds=steam_community_announcements`, sig));
-        notes = newestPatch(app.name, news.appnews?.newsitems || []);
-      }
-    }
+    const notes = await lookUp(guesses, sig);
     if (cache.size > 50) cache.clear();
     cache.set(key, { at: Date.now(), notes });
     return notes;

@@ -9,7 +9,7 @@ import {
   systemPrompt, silverContext, textSystemPrompt, weirdMood, weirdMessage, bodyQuestion, weirdComeback, turnNote,
   casualAngle, seriousMessage, soundsRepeated, asksHerTaste, asksAboutChat, asksToNameSomeone, cannedOrEcho,
   emptyComeback, strayScript, recitesInstructions, disagreesWithHer, dodgesRequest, aboutTheLost, someoneDied, withoutTheLost,
-  unnamedThing, opinionOnNew, lineNaming, haventSeen, whichOne, dropCanned, saysOwnName
+  unnamedThing, opinionOnNew, lineNaming, haventSeen, whichOne, dropCanned, saysOwnName, cleanChatReply, isSkip
 } from "./policy.ts";
 import { opinionsPrompt, readsFromFile, type Opinion } from "./persona.ts";
 import { casualTurn } from "./style.ts";
@@ -25,6 +25,8 @@ export interface Turn {
   opinions: Opinion[];
   /** They're answering what she just said. */
   afterHers?: boolean;
+  /** Already answered without the model (a reminder). */
+  ready?: string | null;
   /** What was said before this. */
   chat?: string[];
   /** The patch notes they're asking about, once looked up; null when there are none. */
@@ -88,6 +90,7 @@ export function voiceSystem(t: Turn, middle = "", fixed = ""): string {
 
 /** Answers that don't need the model. Rating friends' bodies gets one of the group's lines, never a name. Spoken, so no emoji. */
 export function voiceCanned(t: Turn): string | null {
+  if (t.ready) return t.ready;
   return bodyQuestion(t.said) ? weirdComeback(t.recent).replace(/[\p{Extended_Pictographic}\uFE0F]/gu, "").trim() : asksWhich(t);
 }
 
@@ -153,4 +156,18 @@ export async function telegramAnswer(t: Turn, system: string, ask: (system: stri
   const again = await ask(system + (readsFromFile(out, t.opinions) ? "" : opinionsPrompt(t.opinions)) +
     "\nWrite a fresh reply without copying previous messages." + extras({ ...t, opinions: [] }, Math.random()) + fixNote(out, t), heat).catch(() => "");
   return again && !repeats(tidy(again), t, told) ? tidy(again) : dropCanned(out);
+}
+
+/**
+ * Her take on a patch nobody asked about, from its notes. Empty when she has nothing usable; the
+ * post still names the patch and links to it.
+ */
+export async function patchTake(notes: PatchNotes, name: string, ask: (messages: { role: "system" | "user"; content: string }[]) => Promise<string>): Promise<string> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const raw = await ask([{ role: "system", content: textSystemPrompt(name, false, "", "") + patchPrompt(notes, "") },
+      { role: "user", content: JSON.stringify({ speaker: "the group", said: `${notes.game} just got a new patch, what changed` }) }]).catch(() => "");
+    const take = cleanChatReply(raw).replace(/\s*\n\s*/g, " ").trim();
+    if (take && take.length <= 400 && !hasSlur(take) && !isSkip(take) && !saysOwnName(take, name)) return take;
+  }
+  return "";
 }

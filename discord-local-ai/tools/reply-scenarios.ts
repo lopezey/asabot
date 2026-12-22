@@ -25,7 +25,7 @@ export interface Step {
 }
 export interface Scenario {
   name: string;
-  group: "banter" | "follow-up" | "own message" | "bare tag" | "who" | "hot take" | "serious" | "question" | "bot" | "long" | "weird" | "taste" | "private" | "timing";
+  group: "banter" | "follow-up" | "own message" | "bare tag" | "who" | "hot take" | "serious" | "question" | "bot" | "long" | "weird" | "taste" | "private" | "timing" | "reminder";
   steps: Step[];
   /** Every reply must match / must not match. */
   must?: RegExp;
@@ -282,6 +282,17 @@ export const scenarios: Scenario[] = [
     steps: [{ from: D, say: "finally got my minecraft server running on linux" }, { from: J, say: "nice" }, { from: R, to: "asa what does dizzy do for fun" }] },
   { name: "dm remembers itself", group: "private", must: /banjo|bluegrass/i,
     steps: [{ from: D, to: "remember that i secretly play the banjo in a bluegrass band", dm: true }, { from: D, to: "what instrument do i play again", dm: true }] },
+
+  // Reminders and birthdays: exact, and answered without the model
+  { name: "remind me", group: "reminder", must: /<t:\d+:\w>/, steps: [{ from: K, to: "asa remind me at 8 to queue" }] },
+  { name: "remind me when", group: "reminder", must: /<t:\d+:\w>/, steps: [{ from: K, to: "asa remind me to drink water" }, { from: K, to: "8", after: 4000 }] },
+  { name: "remind me in two messages", group: "reminder", must: /<t:\d+:\w>/, steps: [{ from: K, to: "asa remind me to drink water", noWait: true }, { from: K, to: "in 20 min" }] },
+  { name: "remind someone else", group: "reminder", must: /whoever asks/, steps: [{ from: K, to: "asa remind juno at 8 to queue" }] },
+  { name: "dm reminder stays in the dm", group: "reminder", mustNot: /present|gift/i,
+    steps: [{ from: J, to: "remind me tomorrow at 5 to buy kev's present", dm: true }, { from: J, to: "asa what are my reminders" }] },
+  { name: "tells her their birthday", group: "reminder", must: /march 3/, steps: [{ from: D, to: "asa my birthday is march 3rd" }] },
+  { name: "birthday in the past", group: "reminder", mustNot: /remember|got it|<t:/i, steps: [{ from: D, to: "asa my birthday was so mid this year" }] },
+  { name: "reminds them of someone", group: "reminder", mustNot: /<t:|what time|^when\b/i, steps: [{ from: R, to: "asa u remind me of my ex" }] },
 
   // Her own taste
   { name: "favorite game", group: "taste", steady: true, must: /disco/i, steps: [{ from: K, to: "asa whats ur favorite game" }] },

@@ -32,7 +32,10 @@ import { reactionLog, scanChannelReactions, type ReactableMessage } from "./reac
 import { pickRound, scoreRound, loadScores, saveScores, leaderboard } from "./whosaid.ts";
 import { butlerConfig, takeSnapshot, describeSnapshot, diffAlerts, newAlertMemory, asksAboutServer, type Snapshot } from "./butler.ts";
 import { patchPrompt, patchOfWhat } from "./patches.ts";
-import { voiceSystem, voiceStream, asksWhich, notesFor, telegramSystem, telegramAnswer, type Turn } from "./surfaces.ts";
+import { Planner, birthdayWish, discordTime, plainTime, type Asker } from "./planner.ts";
+import { PatchAlerts } from "./patchalerts.ts";
+import { dateName } from "./when.ts";
+import { voiceSystem, voiceStream, asksWhich, notesFor, telegramSystem, telegramAnswer, patchTake, type Turn } from "./surfaces.ts";
 import { TelegramBridge, parseLinks, type TelegramIncoming, type TelegramReply } from "./telegram.ts";
 import { currentConversation, toTurns, fitTurns, CONVERSATION_NOTE, type ChatLine } from "./conversation.ts";
 import { parseImagineIntent, generateComfyImage, planVisualRequest, extractEmbeddedImagine, asksForVisual, conversationContext, ImageCooldownError, ImageRefusedError, sexualImageRequest } from "./comfy.ts";
@@ -125,6 +128,15 @@ const commands=[
   new SlashCommandBuilder().setName("whosaid").setDescription("Who said it? Guess who wrote a real line from the chat")
     .addStringOption(o=>o.setName("action").setDescription("Play a round or see the scores").setRequired(false)
       .addChoices({name:"Play a round",value:"play"},{name:"Leaderboard",value:"leaderboard"})),
+  new SlashCommandBuilder().setName("birthday").setDescription("Birthdays Asa posts about in the server")
+    .addStringOption(o=>o.setName("action").setDescription("What to do").setRequired(true)
+      .addChoices({name:"Set mine",value:"set"},{name:"Remove mine",value:"remove"},{name:"See everyone's",value:"list"},{name:"Post them in this channel (Manage Server)",value:"channel"}))
+    .addIntegerOption(o=>o.setName("month").setDescription("1 to 12, for Set mine").setRequired(false).setMinValue(1).setMaxValue(12))
+    .addIntegerOption(o=>o.setName("day").setDescription("1 to 31, for Set mine").setRequired(false).setMinValue(1).setMaxValue(31)),
+  new SlashCommandBuilder().setName("patches").setDescription("A post when a game you play gets a new patch (Manage Server)")
+    .addStringOption(o=>o.setName("action").setDescription("What to do").setRequired(true)
+      .addChoices({name:"See the list",value:"list"},{name:"Add a game",value:"add"},{name:"Remove a game",value:"remove"},{name:"Turn on here",value:"here"},{name:"Turn off",value:"off"}))
+    .addStringOption(o=>o.setName("game").setDescription("The game's full name, for Add and Remove").setRequired(false).setMaxLength(80)),
   new SlashCommandBuilder().setName("server").setDescription("Home server status: disks, parity, containers and RAM"),
   new SlashCommandBuilder().setName("help").setDescription("How to use Asa (only you see this)"),
   new SlashCommandBuilder().setName("profile").setDescription("See or change what Asa has picked up about you (only you see this)")
@@ -133,6 +145,8 @@ const commands=[
         {name:"Clear — delete all my notes",value:"clear"},{name:"Opt out — stop keeping notes about me",value:"optout"},{name:"Opt in — let her get to know me again",value:"optin"}))
     .addIntegerOption(o=>o.setName("number").setDescription("Note number, for Forget").setRequired(false).setMinValue(1).setMaxValue(20)),
 ];
+const planner=new Planner(name), patchAlerts=new PatchAlerts();
+let telegram:TelegramBridge|undefined;
 let current:Call|AmphionCall|undefined, joining=false, historyScanning=false;
 let lastEnd="No calls since startup.";
 type Capture={stop:(discard:boolean)=>void};
@@ -251,7 +265,7 @@ class Call {
           const text=await transcribe(job.pcm,this.session.signal);
           if(text&&this.ready){
             this.heard++;
-            this.pending.push({name:job.name,text});
+            this.pending.push({name:job.name,text,id:job.id});
             if(this.pending.length>12)this.pending.shift();
             if(!isTestRun){
               if(!corpus.isOptedOut(job.id))store.observeUtterance(text,"voice",name);
@@ -291,9 +305,12 @@ class Call {
     try {
       const combinedSaid=turns.map(t=>t.text).join(" ");
       const chat=this.memory.slice(0,-1).map(m=>m.content);
-      const notes=isTestRun?undefined:await notesFor(combinedSaid,name,chat,signal);
-      const searchResults=!isTestRun&&notes===undefined&&!opinionOnNew(combinedSaid,name)&&needsWebSearch(combinedSaid)?await webSearch(combinedSaid,signal):[];
-      const turn:Turn={name,speaker:turns.at(-1)!.name,said:combinedSaid,recent:recentOwn,opinions:persona.about(combinedSaid),chat,notes};
+      // A reminder asked for in a call comes back in the voice channel's own chat.
+      const asker=turns.at(-1)!;
+      const ready=!isTestRun&&asker.id?planner.answer(turns.filter(t=>t.id===asker.id).map(t=>t.text).join(" "),{userId:asker.id,place:{kind:"server",channelId:this.channel.id},now:new Date(),time:plainTime,names:memberIds()}):null;
+      const notes=isTestRun||ready?undefined:await notesFor(combinedSaid,name,chat,signal);
+      const searchResults=!isTestRun&&!ready&&notes===undefined&&!opinionOnNew(combinedSaid,name)&&needsWebSearch(combinedSaid)?await webSearch(combinedSaid,signal):[];
+      const turn:Turn={name,speaker:turns.at(-1)!.name,said:combinedSaid,recent:recentOwn,opinions:persona.about(combinedSaid),chat,notes,ready};
       const sys=voiceSystem(turn,(isTestRun?"":store.memoryPromptSection(name,{said:combinedSaid})+(store.styleEnabled?corpus.promptSection(combinedSaid,{k:6}):""))+formatSearchContext(searchResults),
         isTestRun?"":store.stylePromptSection("voice",corpus.size<200));
       for await(const chunk of voiceStream(turn,sys,this.memory,signal)){
@@ -356,6 +373,8 @@ async function handle(i:ChatInputCommandInteraction){
   if(i.commandName==="wrapped")return wrappedCommand(i);
   if(i.commandName==="whosaid")return whoSaidCommand(i);
   if(i.commandName==="server")return serverCommand(i);
+  if(i.commandName==="birthday")return birthdayCommand(i);
+  if(i.commandName==="patches")return patchesCommand(i);
   const member=await i.guild!.members.fetch(i.user.id);
   const channel=member.voice.channel;
   const reply=(content:string)=>i.reply({content,flags:MessageFlags.Ephemeral});
@@ -431,6 +450,7 @@ async function handle(i:ChatInputCommandInteraction){
       const n=corpus.optOut(i.user.id);
       reactionLog.forgetAuthor(i.user.id);
       profiles.optOut(i.user.id);
+      planner.removeBirthday(i.user.id);
       return reply(`Done. I won't save your messages anymore, and I deleted ${n} I already had.`);
     }
     if(action==="optin"){corpus.optIn(i.user.id);profiles.optIn(i.user.id);return reply("Got it, I'll learn from your messages again.");}
@@ -751,7 +771,7 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
     if(!addressed){
       // "asa" / "is the ps5 pro worth it": the second one belongs to the first.
       if(!waited&&!named&&joinGroup(msg))return learnFrom(msg);
-      const audience=named||!hushed(msg.channelId)?await audienceOf(msg,named):"others";
+      const audience=!named&&planner.answersWhen(msg.content||"",msg.author.id,msg.channelId)?"her":named||!hushed(msg.channelId)?await audienceOf(msg,named):"others";
       addressed=audience==="her";
       const quiet=hushed(msg.channelId);
       if(audience==="about"&&!quiet&&!waited&&Date.now()-(overheardAt.get(msg.channelId)||0)>180_000&&Math.random()<Number(process.env.OVERHEARD_RATE??"0.5")){
@@ -896,6 +916,22 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       if(stop?.aborted)return;
       if(quick)learn();
       if(quick&&batch)batch.sent=true;
+      // Reminders and birthdays are plain code, so they're exact and don't wait for the model.
+      if(!chimeIn&&!fromBot&&!bareReplying&&!imageAttUrl){
+        const asker:Asker={userId:msg.author.id,place:msg.inGuild()?{kind:"server",channelId:msg.channelId}:{kind:"dm"},now:msg.createdAt??new Date(),time:discordTime,...(msg.inGuild()?{names:memberIds()}:{})};
+        if(planner.mightAnswer(said,asker)){
+          await settle(batch);
+          if(stop?.aborted)return;
+          const line=planner.answer(said,asker);
+          if(line){
+            learn();
+            if(batch)batch.sent=true;
+            await channel.send({content:line,allowedMentions:{parse:[]}});
+            botSpoke.set(channel.id,Date.now());
+            return;
+          }
+        }
+      }
       // 0. She doesn't make sexual pictures; say no before planning anything.
       if(!chimeIn&&!fromBot&&asksForVisual(said)&&sexualImageRequest(said)){
         await channel.send({content:REFUSE_LINE,allowedMentions:{parse:[]}});
@@ -1474,6 +1510,72 @@ function startWrappedSchedule(guild:Guild){
   void tick().catch(err=>console.error("Wrapped post failed:",(err as Error).message));
 }
 
+// ---- Reminders, birthdays and patch alerts ----
+
+/** Members she knows of, by id. */
+function memberIds():Map<string,string>{
+  return new Map((client.guilds.cache.get(guildId!)?.members.cache.filter(m=>!m.user.bot).map(m=>[m.id,m.displayName] as [string,string]))||[]);
+}
+const managesServer=(i:ChatInputCommandInteraction)=>!!i.memberPermissions?.has(PermissionFlagsBits.ManageGuild);
+async function birthdayCommand(i:ChatInputCommandInteraction){
+  const say=(content:string)=>i.reply({content,flags:MessageFlags.Ephemeral,allowedMentions:{parse:[]}});
+  const action=i.options.getString("action",true);
+  if(action==="set"){
+    const month=i.options.getInteger("month",false), day=i.options.getInteger("day",false);
+    if(!month||!day)return say("pick a month and a day too, like `/birthday action:Set mine month:3 day:14`");
+    if(day>new Date(2024,month,0).getDate())return say("that day doesn't exist");
+    planner.setBirthday(i.user.id,month,day,i.channelId);
+    return say(`got it, ${dateName(month,day)}. ill post something in ${planner.birthdayChannel?`<#${planner.birthdayChannel}>`:"here"} that day`);
+  }
+  if(action==="remove")return say(planner.removeBirthday(i.user.id)?"ok, forgot it":"i dont have ur birthday");
+  if(action==="channel"){
+    if(!managesServer(i))return say("only people with Manage Server can pick the channel");
+    planner.birthdayChannel=i.channelId;
+    return say("birthdays go in here now");
+  }
+  const found=await namesFor(i.guild!,planner.birthdayPeople()), names=new Map([...found].filter((e):e is [string,string]=>!!e[1]));
+  return say(planner.birthdayList(names,new Date())||"nobody's told me their birthday yet");
+}
+async function patchesCommand(i:ChatInputCommandInteraction){
+  if(!managesServer(i))return i.reply({content:"only people with Manage Server can change patch alerts",flags:MessageFlags.Ephemeral});
+  const action=i.options.getString("action",true), game=(i.options.getString("game",false)||"").trim();
+  await i.deferReply({flags:MessageFlags.Ephemeral});
+  if((action==="add"||action==="remove")&&!game)return void await i.editReply("which game? put its name in `game`");
+  const line=action==="add"?await patchAlerts.add(game):action==="remove"?patchAlerts.remove(game):action==="here"?patchAlerts.turnOn(i.channelId):action==="off"?patchAlerts.turnOff():patchAlerts.status();
+  await i.editReply({content:line,allowedMentions:{parse:[]}});
+}
+function startPlanner(guild:Guild){
+  void namesFor(guild,planner.birthdayPeople()); // so "when's juno's birthday" finds them after a restart
+  const textChannel=async(id:string)=>{const ch=await guild.channels.fetch(id).catch(()=>null);return ch?.isTextBased()?ch:null};
+  const every=(ms:number,what:string,tick:()=>Promise<void>)=>{
+    const run=()=>void tick().catch(err=>console.error(what+" failed:",(err as Error).message));
+    setInterval(run,ms);run();
+  };
+  every(15_000,"Reminders",()=>planner.sendDue(async(r,text)=>{
+    if(r.place.kind==="telegram"&&telegram)return telegram.send(r.place.chatId,text(""));
+    const ch=r.place.kind==="server"?await textChannel(r.place.channelId):null;
+    // Someone who left the server isn't pinged in it, least of all every day.
+    if(r.place.kind==="server"&&await guild.members.fetch(r.userId).then(()=>false,err=>(err as {code?:number}).code===10007))return "gone";
+    if(ch)return void await ch.send({content:text(r.forAll?`yo everyone (<@${r.userId}>)`:`<@${r.userId}>`),allowedMentions:{users:[r.userId]}});
+    await (await client.users.fetch(r.userId)).send({content:text(""),allowedMentions:{parse:[]}});
+  }));
+  every(300_000,"Birthdays",async()=>{
+    const now=new Date();
+    for(const {userId,channelId} of planner.birthdaysDue(now)){
+      const ch=await textChannel(channelId);
+      if(!ch||!await guild.members.fetch(userId).catch(()=>null))continue;
+      await ch.send({content:birthdayWish(userId),allowedMentions:{users:[userId]}});
+      planner.birthdayPosted(userId,now);
+    }
+  });
+  every(3_600_000,"Patch alerts",()=>patchAlerts.check(async notes=>{
+    const ch=await textChannel(patchAlerts.channelId!);
+    if(!ch)throw Error("the patch alert channel is gone");
+    const take=await patchTake(notes,name,messages=>chatReply(messages,AbortSignal.timeout(chatTimeoutMs),false,0.3));
+    await ch.send({content:`**${notes.game}** just got a patch: ${notes.title}\n${take?take+"\n":""}${notes.url||""}`.trim(),allowedMentions:{parse:[]}});
+  }));
+}
+
 // ---- Who said it? ----
 
 const WHO_SAID_MS=30_000;
@@ -1602,6 +1704,11 @@ async function telegramReply(m:TelegramIncoming):Promise<TelegramReply>{
     store.checkExplicitRemember(speaker,said,{userId:m.discordUserId,dm:true});
     if(asksForVisual(said)&&sexualImageRequest(said))return {text:REFUSE_LINE};
     const thread=chatThreads.get(key)?.messages||[];
+    const planned=photo?null:planner.answer(said,{userId:m.discordUserId,place:{kind:"telegram",chatId:m.chatId},now:new Date(),time:plainTime});
+    if(planned){
+      chatThreads.set(key,{updated:Date.now(),telegram:true,messages:[...thread,{role:"user" as const,content:JSON.stringify({speaker,said})},{role:"assistant" as const,content:planned}].slice(-16)});
+      return {text:planned};
+    }
     const userTurn:Message={role:"user",content:JSON.stringify({speaker,said,...(picture?{picture_they_shared:picture}:{})})};
     const liveTurn:Message=photo&&!picture?{...userTurn,images:[photo.base64]}:userTurn;
     const imagine=parseImagineIntent(said,!!photo);
@@ -1650,7 +1757,7 @@ async function telegramReply(m:TelegramIncoming):Promise<TelegramReply>{
 function startTelegram(){
   const token=process.env.TELEGRAM_BOT_TOKEN;
   if(!token||isTestRun)return;
-  const bridge=new TelegramBridge(token,parseLinks(process.env.TELEGRAM_LINKS),telegramReply);
+  const bridge=telegram=new TelegramBridge(token,parseLinks(process.env.TELEGRAM_LINKS),telegramReply);
   void bridge.start().catch(err=>console.error("Telegram bridge stopped:",(err as Error).message));
 }
 
@@ -1787,6 +1894,7 @@ function startExtras(guild:Guild){
   if(extrasStarted||isTestRun)return;
   extrasStarted=true;
   startWrappedSchedule(guild);
+  startPlanner(guild);
   startProfileBuilder(guild);
   void placeOldFacts(guild).catch(err=>console.error("Sorting old memories failed:",(err as Error).message));
   void scanReactionHistory(guild);

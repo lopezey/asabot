@@ -39,6 +39,17 @@ All optional. Set them in Asa's **Edit** screen. If you installed her before the
 
 Alerts: a disk at 50 °C or hotter (`BUTLER_DISK_TEMP_C`), 90 % full or more (`BUTLER_DISK_FULL_PCT`), a disk leaving `DISK_OK` or gaining errors, a parity check starting or finishing, and a container crashing, stuck restarting, unhealthy or coming back. Each problem is reported once until it clears.
 
+## Reminders, birthdays and patch alerts
+
+Nothing to set up for reminders and birthdays. She goes by your server's time zone, which Unraid passes along by itself (**Settings → Date and Time**); the time she confirms shows up in each person's own time zone.
+
+Patch alerts are off until you turn them on. In Discord, as someone with Manage Server:
+
+1. `/patches action:Add a game game:Deadlock` for each game.
+2. `/patches action:Turn on here` in the channel you want them in.
+
+She checks once an hour and only posts patches that come out after you added the game.
+
 ## Speed
 
 On a server without a graphics card, the slow part is loading the model: about a minute for `qwen3:30b`. So she keeps it in RAM all the time, about 19 GB for that one.
