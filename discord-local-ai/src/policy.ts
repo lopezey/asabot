@@ -1,4 +1,6 @@
 import { spellsSlur } from "./slurs.ts";
+import { famousLine } from "./lines.ts";
+import { cueNote } from "./cues.ts";
 export type Mode = "social" | "active" | "name";
 export interface Utterance { name: string; text: string; id?: string }
 export const silenceMs=220;
@@ -352,11 +354,11 @@ const FUN_ANGLES=["build it on one habit of theirs","go absurd, as long as it st
 const NAMING_ANGLES=["like a judge reading a verdict","like it was never even close","like you've been waiting for someone to ask","like you feel a little bad about it","in as few words as you can","like you're telling them a secret"];
 /** Asking how someone gets a job, a date or their life together: many good answers, so she shouldn't give the same one twice. */
 export function asksAdvice(text:string):boolean{
-  return /\b(?:advice|tips?)\b(?!\s+(?:over|jar))|\bhow\s+(?:can|do|does|should|could|would)\b.{1,40}\b(?:get|find|land|pull|rizz|impress|talk\s+to|ask\s+out|be|become|stop\s+being)\b.{0,20}\b(?:job|girls?|guys?|gf|bf|girlfriend|boyfriend|dates?|bitches|baddies|wife|husband|friends|raise|motivated|confident|life|crush|her|him)\b/i.test(text);
+  return /\badvice\b(?=.*\b(?:on|for|about|how|to)\b)|(?<![%\d]\s*|\bpercent\s|\ba\s|\bthe\s|\bwith\s|\bleave\s)\btips\b|\bhow\s+(?:can|do|does|should|could|would)\b.{1,40}\b(?:get|find|land|pull|rizz|impress|talk\s+to|ask\s+out|be|become|stop\s+being)\b.{0,20}\b(?:job|girls?|guys?|gf|bf|girlfriend|boyfriend|dates?|bitches|baddies|wife|husband|friends|raise|motivated|confident|life|crush|her|him)\b/i.test(text);
 }
 /** These bring their own way to answer, so they don't get a second, random one. */
-export function hasOwnAngle(said:string, botName:string):boolean{
-  return swapsPart(said)||asksAdvice(said)||funAboutSomeone(said)||referenceNote(said,botName)!==""||drawn(said)!=="";
+export function hasOwnAngle(said:string, botName:string, hers=""):boolean{
+  return cueNote(said,hers)!==""||swapsPart(said)||asksAdvice(said)||funAboutSomeone(said)||referenceNote(said,botName)!==""||drawn(said)!=="";
 }
 const MAJOR=["The Fool","The Magician","The High Priestess","The Empress","The Emperor","The Hierophant","The Lovers","The Chariot","Strength","The Hermit","Wheel of Fortune","Justice","The Hanged Man","Death","Temperance","The Devil","The Tower","The Star","The Moon","The Sun","Judgement","The World"];
 /** Cards, coins and dice are drawn here: left to the model it's the same three cards every time. */
@@ -378,7 +380,7 @@ export function drawn(said:string, random:()=>number=Math.random):string{
 }
 /** What she needs to know to get a reference, or "" when there isn't one. */
 export function referenceNote(said:string, botName:string, random=Math.random()):string{
-  let out="";
+  let out=famousLine(said);
   const machine=MACHINES.find(([re])=>re.test(said));
   if(machine){
     out+=`\n${machine[1]}.`;
@@ -472,6 +474,10 @@ export function plainlyToHer(text:string, botName:string):boolean{
   const t=text.replace(/['’]/g,"").trim(), n=botName.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
   if(seriousMessage(text))return true;
   const first=t.match(new RegExp("^\\W*(?:(?:hey|yo+|ok|okay|bro|so|nah|lol|wait|damn|but|and|fr)\\W+)?"+n+"\\b\\W*(\\p{L}*)","iu"));
+  if(first&&/^(?:just|never|always|really|still|got)$/i.test(first[1]!)){
+    // "asa just hit diamond" is said to her, "asa just roasted me" is about her.
+    return !new RegExp(n+"\\b\\W*"+first[1]+"\\s+(?:said|says|told|called|calls|roasted|cooked|ignored|ignores|answered|answers|replied|replies|gave|gives|sent|made|makes|ended|destroyed|violated|listens|shuts|stops|roasts|does|did|is|was|has|had|me\\b|him|her|them|kev)\\b","i").test(t);
+  }
   if(first)return !/^(?:said|says|gave|gives|learned|taught|told|tells|thinks|thought|knows|knew|needs|wants|wanted|hates|loves|likes|made|makes|got|gets|went|came|roasted|cooked|always|never|really|still|just|would|doesnt|didnt|isnt|wasnt|has|had|was|keeps|kept|and|s)$/i.test(first[1]!);
   const last=t.match(new RegExp("(?:(\\p{L}+)\\W+)?"+n+"\\W*$","iu"));
   if(last)return !/^(?:miss|ask|asked|blame|tell|told|love|hate|like|with|about|than|for|from|by|to|at|of|is|was|and|or|that|the|use|got|get|made|make|ping|tag|call|need|want|let|put|our|my|this|when|if|because|cuz|named|called)$/i.test(last[1]||"");
@@ -646,6 +652,7 @@ export function turnNote(m:{speaker:string;said:string;replyingTo?:{speaker:stri
   else if(asked!==m.said)out+=`\nFor this reply: ${at(PICK_ANGLES,random)}.`;
   out+=drawn(m.said);
   out+=referenceNote(m.said,botName,random);
+  if(!weirdMessage(m.said))out+=cueNote(m.said,m.replyingTo?.speaker===botName?m.replyingTo.said:m.afterHers?(m.chat||[]).at(-1)?.text||"":"",random);
   if(words.length)out+=`\nIn their message, ${words.join(", ")}.`;
   return out;
 }
@@ -773,7 +780,7 @@ export function funAboutSomeone(text:string):boolean{
 }
 export const funNote=(random=Math.random())=>"\nIt's a made-up fun question about a friend. Give one funny picture that suits what they're like ("+at(FUN_ANGLES,random)+"), in one short line, and stop after that one idea: never tack on a second thing. Leave out what they own, buy, build or play.";
 export function asksAboutFriend(text:string, names:string[], speaker:string):string|null{
-  if(funAboutSomeone(text))return null; // not something to look up
+  if(funAboutSomeone(text)||/\b(?:mean|means|meant)\b/i.test(text))return null; // not something to look up
   if(!/\bwhat(?:'?s|\s+(?:does|is|has|are|did|do))\b|\bany\s+(?:news|updates?)\b|\btell\s+me\s+about\b|\bwho\s+is\b|\bwhere(?:'?s|\s+(?:is|does|has))\b|\bhow(?:'?s|\s+(?:is|has))\b/i.test(text))return null;
   if(/\b(?:know|remember|think)\s+(?:about|of)\s+me\b|\babout\s+me\b|\bwhat\s+do\s+i\s+(?:like|play|main)\b/i.test(text))return speaker;
   return friendMentioned(text,names.filter(n=>n!==speaker));

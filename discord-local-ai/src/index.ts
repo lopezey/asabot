@@ -26,6 +26,7 @@ import { needsWebSearch, webSearch, formatSearchContext, fetchImageAsBase64,
   decodeAudioUrlTo16kPcm } from "./media.ts";
 import { computeWrapped, formatWrapped, monthPeriod, yearPeriod, dueRecaps, loadWrappedState, saveWrappedState, type Period, type Award } from "./wrapped.ts";
 import { hasSlur, insteadOfSlur } from "./slurs.ts";
+import { realQuestion, jokeSetup, answerPrompt, jokePrompt, transcript, afterThinking, saidIn, worthKnowing } from "./smart.ts";
 import { persona, opinionsPrompt, favoriteAsked, readsFromFile } from "./persona.ts";
 import { profiles, profileBuildPrompt, parseProfileAnswer, sanitizeNotes, groundedNotes, tellingMessages, wordsTheyReturnTo, TOPIC_PROMPT, parseTopics, signatureSayings, profilesPromptSection, pickCallback, dueForRefresh } from "./profiles.ts";
 import { reactionLog, scanChannelReactions, type ReactableMessage } from "./reactlog.ts";
@@ -1095,7 +1096,12 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       // Everyday banter gets a random way of responding; real questions and lookups are left alone.
       // "the new patch": which game, or she hasn't seen it. Left to the model she made up what changed.
       const vague=somethingNew||notes!==undefined?asksWhich({name,speaker,said,recent:recentOwn,opinions:[],chat:history.map(m=>m.content),notes}):null;
-      const banter=!vague&&!notes&&!chimeIn&&!allowVisual&&!visionImg&&!serverInfo&&!searchResults.length&&!catchupContext&&!bareReplying&&
+      // A real question or a joke gets short instructions of its own instead of all her banter rules.
+      const asked=bareReplying??{speaker,said};
+      const hers=replyingTo?.speaker===name?replyingTo.said:afterHers?conversation.at(-1)?.text||"":"";
+      const plain=!vague&&!notes&&!chimeIn&&!fromBot&&!allowVisual&&!visionImg&&!serverInfo&&!catchupContext&&!naming&&!about&&!opinions.length&&!batch?.overheard&&!hasOwnAngle(asked.said,name,hers);
+      const smart=!plain?null:jokeSetup(asked.said,name)?"joke" as const:realQuestion(asked.said,name)?"question" as const:null;
+      const banter=!smart&&!vague&&!notes&&!chimeIn&&!allowVisual&&!visionImg&&!serverInfo&&!searchResults.length&&!catchupContext&&!bareReplying&&
         !weirdMessage(said)&&!asksToNameSomeone(said)&&!asksAboutChat(said)&&!about&&!swapsPart(said)&&casualTurn(said,"ok");
 
       // Words she keeps reusing across recent replies ("chopped" every time): tell her to give them a rest.
@@ -1106,24 +1112,29 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       // Someone saying she's wrong gets a reason, not a random angle.
       const arguing=toHer&&disagreesWithHer(said);
       // Advice, references and the like already come with a way to answer.
-      const angled=banter&&!arguing&&(seriousMessage(said)||!hasOwnAngle(said,name));
+      const angled=banter&&!arguing&&(seriousMessage(said)||!hasOwnAngle(said,name,hers));
       const replySys=baseSys+(angled?casualAngle(said,Math.random(),toHer):"");
       // The oldest lines go first when a long chat and a web search don't both fit.
       const prompt=(system:string):Message[]=>[{role:"system",content:system},...fitTurns(history,system,liveTurn.content,promptBudget),liveTurn];
       // Looking something up in the chat isn't the time to be creative.
       // Puzzles and requests want an answer that holds up, not a creative one.
+      const chatText=smart?transcript(conversation,asked.speaker,asked.said,name,bareReplying?undefined:replyingTo):"";
+      const askSmart=(found="")=>chatReply([{role:"system",content:smart==="joke"?jokePrompt(name):answerPrompt(name,(isTestRun?"":store.memoryPromptSection(name,{userId:msg.author.id,speaker,dm:!msg.inGuild(),said:asked.said,people:chatNames}))+worthKnowing(chatText)+formatSearchContext(searchResults)+found)},
+        {role:"user",content:chatText}],within(chatTimeoutMs),false,smart==="joke"?undefined:0.4);
       const task=!banter&&!chimeIn&&!naming&&!about&&!weirdMessage(said)&&!asksAdvice(said)&&!casualTurn(said,"ok");
       const heat=asksAboutChat(said)?0:task?0.3:undefined;
       // Asked about a friend she has nothing on: no point asking the model to admit it.
       const nothingOn=about&&!about.said.length&&!about.notes.length;
       let rawReply=nothingOn?(about.name===speaker?knowsNothingOfYou(recentOwn):noClue(about.name,recentOwn)):vague?vague:
-        await chatReply(prompt(replySys),within(chatTimeoutMs),false,heat);
+        smart?afterThinking(await askSmart()):"";
+      if(!rawReply&&!vague&&!nothingOn)rawReply=await chatReply(prompt(replySys),within(chatTimeoutMs),false,heat);
       const searchReq=rawReply.match(/^\s*\[\[\s*SEARCH\s*:\s*([^\]]+?)\s*\]\]\s*$/i);
       let answerSys=replySys;
       if(searchReq&&lookItUp&&!isTestRun&&process.env.WEB_SEARCH!=="false"){
         const extraResults=await webSearch(searchReq[1].trim());
         answerSys=replySys+formatSearchContext(extraResults)+NO_MORE_SEARCH;
-        rawReply=await chatReply(prompt(answerSys),within(chatTimeoutMs),false,heat);
+        rawReply=smart?afterThinking(await askSmart(formatSearchContext(extraResults)+NO_MORE_SEARCH)):"";
+        if(!rawReply)rawReply=await chatReply(prompt(answerSys),within(chatTimeoutMs),false,heat);
       }
       rawReply=rawReply.replace(/\[\[\s*SEARCH\s*:[^\]]*\]\]/gi,"").trim();
       // Asking to search again (or nothing at all) left no answer: ask once more for a plain one,
@@ -1784,7 +1795,20 @@ async function telegramReply(m:TelegramIncoming):Promise<TelegramReply>{
       }
       return cleanChatReply((extractEmbeddedImagine(raw)?.cleanReply??raw).replace(/\[\[\s*SEARCH\s*:[^\]]*\]\]/gi,"")).trim();
     };
-    let out=(await telegramAnswer(turn,sys,ask))||"lol";
+    const smart=serverInfo||photo||notes!==undefined||turn.opinions.length||hasOwnAngle(said,name,turn.afterHers?chat.at(-1)||"":"")?null:jokeSetup(said,name)?"joke" as const:realQuestion(said,name)?"question" as const:null;
+    // An answer worked out first, like on Discord; her usual way when that comes to nothing.
+    let worked="";
+    if(smart){
+      const lines=thread.map(l=>({speaker:l.role==="assistant"?name:speaker,text:l.role==="assistant"?l.content:saidIn(l.content),own:l.role==="assistant"}));
+      const chatText=transcript(lines,speaker,said,name);
+      const think=async(found="")=>afterThinking(await chatReply([{role:"system",content:smart==="joke"?jokePrompt(name):answerPrompt(name,store.memoryPromptSection(name,{userId:m.discordUserId,speaker,dm:true,said,people:[speaker]})+worthKnowing(chatText)+formatSearchContext(searchResults)+found)},
+        {role:"user",content:chatText}],AbortSignal.timeout(chatTimeoutMs),false,smart==="joke"?undefined:0.4).catch(()=>""));
+      worked=await think();
+      const wants=worked.match(/^\s*\[\[\s*SEARCH\s*:\s*([^\]]+?)\s*\]\]\s*$/i);
+      if(wants)worked=process.env.WEB_SEARCH==="false"?"":await think(formatSearchContext(await webSearch(wants[1].trim()))+NO_MORE_SEARCH);
+      worked=cleanChatReply(worked.replace(/\[\[\s*SEARCH\s*:[^\]]*\]\]/gi,"")).trim();
+    }
+    let out=(worked&&!hasSlur(worked)?worked:"")||(await telegramAnswer(turn,sys,ask))||"lol";
     if(hasSlur(out))out=insteadOfSlur();
     rememberOwn(out);
     chatThreads.set(key,{updated:Date.now(),telegram:true,messages:[...thread,userTurn,{role:"assistant" as const,content:out}].slice(-16)});

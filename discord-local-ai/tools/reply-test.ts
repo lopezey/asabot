@@ -29,7 +29,9 @@ const outDir = join(root, "data", "reply-test");
 const tries = Number(arg("tries")) || 5;
 const label = (arg("label") || "latest").replace(/[^\w.-]/g, "_");
 const only = arg("only")?.split(",").map(s => s.trim());
-const chosen = scenarios.filter(s => !only || only.includes(s.name) || only.includes(s.group));
+// --file more.ts: situations from another file (a "scenarios" export) instead of the usual ones.
+const pool = arg("file") ? ((await import(pathToFileURL(resolve(arg("file")!)).href)) as { scenarios: Scenario[] }).scenarios : scenarios;
+const chosen = pool.filter(s => !only || only.includes(s.name) || only.includes(s.group));
 if (!chosen.length) throw Error("No situation matches --only.");
 
 // ---- A throwaway copy of her, and a fake Discord ----
@@ -73,7 +75,7 @@ Client.prototype.login = async function (this: Client) {
 };
 
 // Every model call goes through here: scripted lines are answered on the spot, the rest is measured.
-interface Call { prompt?: unknown; answer?: string; ms: number; promptChars: number; ctxTokens: number; written: number }
+interface Call { prompt?: unknown; answer?: string; ms: number; promptChars: number; ctxTokens: number; written: number; readMs?: number; writeMs?: number }
 let scripted: string | undefined;
 let calls: Call[] = [];
 let thinking = 0; // model calls still running
@@ -89,9 +91,9 @@ globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestIni
   const started = performance.now();
   thinking++;
   const r = await realFetch(input, init).finally(() => { thinking--; lastThought = performance.now(); });
-  const data = (await r.clone().json().catch(() => ({}))) as { prompt_eval_count?: number; eval_count?: number; message?: { content?: string } };
+  const data = (await r.clone().json().catch(() => ({}))) as { prompt_eval_count?: number; eval_count?: number; prompt_eval_duration?: number; eval_duration?: number; message?: { content?: string } };
   const messages = (JSON.parse(body) as { messages: { content: string }[] }).messages;
-  calls.push({ ...(process.argv.includes("--prompts") ? { prompt: messages, answer: data.message?.content } : {}), ms: performance.now() - started, promptChars: messages.reduce((n, m) => n + m.content.length, 0), ctxTokens: data.prompt_eval_count || 0, written: data.eval_count || 0 });
+  calls.push({ ...(process.argv.includes("--prompts") ? { prompt: messages, answer: data.message?.content } : {}), ms: performance.now() - started, promptChars: messages.reduce((n, m) => n + m.content.length, 0), ctxTokens: data.prompt_eval_count || 0, written: data.eval_count || 0, readMs: (data.prompt_eval_duration || 0) / 1e6, writeMs: (data.eval_duration || 0) / 1e6 });
   return r;
 }) as typeof fetch;
 
@@ -304,7 +306,7 @@ if (rescore) {
   const file = join(outDir, rescore + ".json");
   const old = JSON.parse(readFileSync(file, "utf8")) as { summary: Record<string, unknown>; results: Result[] };
   for (const r of old.results) {
-    const s = scenarios.find(x => x.name === r.name);
+    const s = pool.find(x => x.name === r.name);
     if (!s) continue;
     r.steady = !!s.steady;
     for (const x of r.replies) x.problems = check(s, x.text, false);
