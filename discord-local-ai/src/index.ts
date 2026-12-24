@@ -26,7 +26,9 @@ import { needsWebSearch, webSearch, formatSearchContext, fetchImageAsBase64,
   decodeAudioUrlTo16kPcm } from "./media.ts";
 import { computeWrapped, formatWrapped, monthPeriod, yearPeriod, dueRecaps, loadWrappedState, saveWrappedState, type Period, type Award } from "./wrapped.ts";
 import { hasSlur, insteadOfSlur } from "./slurs.ts";
-import { realQuestion, jokeSetup, answerPrompt, jokePrompt, transcript, afterThinking, saidIn, worthKnowing } from "./smart.ts";
+import { realQuestion, jokeSetup, maybeJoke, JOKE_CHECK, answerPrompt, jokePrompt, transcript, afterThinking, saidIn, worthKnowing } from "./smart.ts";
+import { gameTips, maybeGameTip, noTip, NOT_FOUND } from "./gametips.ts";
+import { timesNote } from "./times.ts";
 import { persona, opinionsPrompt, favoriteAsked, readsFromFile } from "./persona.ts";
 import { profiles, profileBuildPrompt, parseProfileAnswer, sanitizeNotes, groundedNotes, tellingMessages, wordsTheyReturnTo, TOPIC_PROMPT, parseTopics, signatureSayings, profilesPromptSection, pickCallback, dueForRefresh } from "./profiles.ts";
 import { reactionLog, scanChannelReactions, type ReactableMessage } from "./reactlog.ts";
@@ -1051,7 +1053,9 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       const notes=isTestRun||serverInfo||chimeIn||fromBot||visionImg||asksAboutChat(said)||friendMentioned(said,knownNames)?undefined:
         await notesFor(said,name,history.map(m=>m.content));
       const lookItUp=notes===undefined&&!somethingNew&&!asksHerTaste(said)&&!asksAboutChat(said)&&!friendMentioned(said,knownNames);
-      const searchResults=!isTestRun&&!serverInfo&&lookItUp&&needsWebSearch(said)?await webSearch(said):[];
+      // How to do something in a game comes from its wiki; a web search for "best build" finds Best Buy.
+      const wikiFirst=maybeGameTip(said)&&realQuestion(said,name);
+      let searchResults=!isTestRun&&!serverInfo&&lookItUp&&!wikiFirst&&needsWebSearch(said)?await webSearch(said):[];
       const now=Date.now();
       for(const [key,thread] of chatThreads){
         if(now-thread.updated>3_600_000)chatThreads.delete(key);
@@ -1100,7 +1104,9 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       const asked=bareReplying??{speaker,said};
       const hers=replyingTo?.speaker===name?replyingTo.said:afterHers?conversation.at(-1)?.text||"":"";
       const plain=!vague&&!notes&&!chimeIn&&!fromBot&&!allowVisual&&!visionImg&&!serverInfo&&!catchupContext&&!naming&&!about&&!opinions.length&&!batch?.overheard&&!hasOwnAngle(asked.said,name,hers);
-      const smart=!plain?null:jokeSetup(asked.said,name)?"joke" as const:realQuestion(asked.said,name)?"question" as const:null;
+      // "pick one that works" with times on the table is a question too.
+      const times=plain&&!jokeSetup(asked.said,name)&&/\b(?:which|when|what|time|pick|choose|so|or|works?|decide)\b/i.test(asked.said)?timesNote([...conversation.slice(-10),{speaker:asked.speaker,text:asked.said}]):"";
+      const smart=!plain?null:times?"question" as const:await kindOf(asked.said,within(chatTimeoutMs));
       const banter=!smart&&!vague&&!notes&&!chimeIn&&!allowVisual&&!visionImg&&!serverInfo&&!searchResults.length&&!catchupContext&&!bareReplying&&
         !weirdMessage(said)&&!asksToNameSomeone(said)&&!asksAboutChat(said)&&!about&&!swapsPart(said)&&casualTurn(said,"ok");
 
@@ -1119,14 +1125,17 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       // Looking something up in the chat isn't the time to be creative.
       // Puzzles and requests want an answer that holds up, not a creative one.
       const chatText=smart?transcript(conversation,asked.speaker,asked.said,name,bareReplying?undefined:replyingTo):"";
-      const askSmart=(found="")=>chatReply([{role:"system",content:smart==="joke"?jokePrompt(name):answerPrompt(name,(isTestRun?"":store.memoryPromptSection(name,{userId:msg.author.id,speaker,dm:!msg.inGuild(),said:asked.said,people:chatNames}))+worthKnowing(chatText)+formatSearchContext(searchResults)+found)},
+      const tips=smart==="question"&&!searchResults.length?await gameTips(asked.said,conversation.slice(-4).map(l=>l.text).filter(t=>t!==asked.said),(system,user)=>chatReply([{role:"system",content:system},{role:"user",content:user}],within(chatTimeoutMs),false,0,30)):"";
+      if(!tips&&smart&&wikiFirst&&lookItUp&&!isTestRun&&needsWebSearch(said))searchResults=await webSearch(said);
+      const checkedFacts=(tips===NOT_FOUND?"":tips)+times;
+      const askSmart=(found="")=>chatReply([{role:"system",content:smart==="joke"?jokePrompt(name):answerPrompt(name,(isTestRun?"":store.memoryPromptSection(name,{userId:msg.author.id,speaker,dm:!msg.inGuild(),said:asked.said,people:chatNames}))+worthKnowing(chatText)+checkedFacts+formatSearchContext(searchResults)+found)},
         {role:"user",content:chatText}],within(chatTimeoutMs),false,smart==="joke"?undefined:0.4);
       const task=!banter&&!chimeIn&&!naming&&!about&&!weirdMessage(said)&&!asksAdvice(said)&&!casualTurn(said,"ok");
       const heat=asksAboutChat(said)?0:task?0.3:undefined;
       // Asked about a friend she has nothing on: no point asking the model to admit it.
       const nothingOn=about&&!about.said.length&&!about.notes.length;
       let rawReply=nothingOn?(about.name===speaker?knowsNothingOfYou(recentOwn):noClue(about.name,recentOwn)):vague?vague:
-        smart?afterThinking(await askSmart()):"";
+        tips===NOT_FOUND?noTip(recentOwn):smart?afterThinking(await askSmart()):"";
       if(!rawReply&&!vague&&!nothingOn)rawReply=await chatReply(prompt(replySys),within(chatTimeoutMs),false,heat);
       const searchReq=rawReply.match(/^\s*\[\[\s*SEARCH\s*:\s*([^\]]+?)\s*\]\]\s*$/i);
       let answerSys=replySys;
@@ -1724,6 +1733,13 @@ function startButler(guild:Guild){
   void tick().catch(err=>console.error("Server check failed:",(err as Error).message));
 }
 
+/** A joke, a question with a right answer, or neither. Things shaped like a pun get a quick yes or no from her model. */
+async function kindOf(said:string,signal:AbortSignal):Promise<"joke"|"question"|null>{
+  if(jokeSetup(said,name))return "joke";
+  if(maybeJoke(said,name)&&/^\W*yes\b/i.test(await chatReply([{role:"system",content:JOKE_CHECK},{role:"user",content:said}],signal,false,0,3).catch(()=>"")))return "joke";
+  return realQuestion(said,name)?"question":null;
+}
+
 // ---- Telegram ----
 
 async function telegramReply(m:TelegramIncoming):Promise<TelegramReply>{
@@ -1779,7 +1795,8 @@ async function telegramReply(m:TelegramIncoming):Promise<TelegramReply>{
     const serverInfo=await serverContextFor(said,m.discordUserId);
     const chat=thread.map(m=>m.content);
     const notes=serverInfo||asksAboutChat(said)?undefined:await notesFor(said,name,chat);
-    const searchResults=!serverInfo&&notes===undefined&&!opinionOnNew(said,name)&&!asksHerTaste(said)&&!asksAboutChat(said)&&needsWebSearch(said)?await webSearch(said):[];
+    const wikiFirst=maybeGameTip(said)&&realQuestion(said,name);
+    let searchResults=!serverInfo&&notes===undefined&&!opinionOnNew(said,name)&&!asksHerTaste(said)&&!asksAboutChat(said)&&!wikiFirst&&needsWebSearch(said)?await webSearch(said):[];
     const learnStyle=store.styleEnabled;
     const examples=learnStyle?corpus.examplesFor(said):{section:"",lines:[] as string[]};
     const group=learnStyle?corpus.styleModel():undefined;
@@ -1795,15 +1812,18 @@ async function telegramReply(m:TelegramIncoming):Promise<TelegramReply>{
       }
       return cleanChatReply((extractEmbeddedImagine(raw)?.cleanReply??raw).replace(/\[\[\s*SEARCH\s*:[^\]]*\]\]/gi,"")).trim();
     };
-    const smart=serverInfo||photo||notes!==undefined||turn.opinions.length||hasOwnAngle(said,name,turn.afterHers?chat.at(-1)||"":"")?null:jokeSetup(said,name)?"joke" as const:realQuestion(said,name)?"question" as const:null;
+    const smart=serverInfo||photo||notes!==undefined||turn.opinions.length||hasOwnAngle(said,name,turn.afterHers?chat.at(-1)||"":"")?null:await kindOf(said,AbortSignal.timeout(chatTimeoutMs));
     // An answer worked out first, like on Discord; her usual way when that comes to nothing.
     let worked="";
     if(smart){
       const lines=thread.map(l=>({speaker:l.role==="assistant"?name:speaker,text:l.role==="assistant"?l.content:saidIn(l.content),own:l.role==="assistant"}));
       const chatText=transcript(lines,speaker,said,name);
-      const think=async(found="")=>afterThinking(await chatReply([{role:"system",content:smart==="joke"?jokePrompt(name):answerPrompt(name,store.memoryPromptSection(name,{userId:m.discordUserId,speaker,dm:true,said,people:[speaker]})+worthKnowing(chatText)+formatSearchContext(searchResults)+found)},
+      const tips=smart==="question"&&!searchResults.length?await gameTips(said,lines.slice(-4).map(l=>l.text),(system,user)=>chatReply([{role:"system",content:system},{role:"user",content:user}],AbortSignal.timeout(chatTimeoutMs),false,0,30)):"";
+      if(!tips&&wikiFirst&&!notes&&needsWebSearch(said))searchResults=await webSearch(said);
+      const checkedFacts=(tips===NOT_FOUND?"":tips)+(smart==="question"?timesNote([...lines.slice(-10),{speaker,text:said}]):"");
+      const think=async(found="")=>afterThinking(await chatReply([{role:"system",content:smart==="joke"?jokePrompt(name):answerPrompt(name,store.memoryPromptSection(name,{userId:m.discordUserId,speaker,dm:true,said,people:[speaker]})+worthKnowing(chatText)+checkedFacts+formatSearchContext(searchResults)+found)},
         {role:"user",content:chatText}],AbortSignal.timeout(chatTimeoutMs),false,smart==="joke"?undefined:0.4).catch(()=>""));
-      worked=await think();
+      worked=tips===NOT_FOUND?noTip(recentOwn):await think();
       const wants=worked.match(/^\s*\[\[\s*SEARCH\s*:\s*([^\]]+?)\s*\]\]\s*$/i);
       if(wants)worked=process.env.WEB_SEARCH==="false"?"":await think(formatSearchContext(await webSearch(wants[1].trim()))+NO_MORE_SEARCH);
       worked=cleanChatReply(worked.replace(/\[\[\s*SEARCH\s*:[^\]]*\]\]/gi,"")).trim();

@@ -1,19 +1,23 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { afterThinking, answerPrompt, jokePrompt, jokeSetup, realQuestion, saidIn, transcript, worthKnowing } from "../src/smart.ts";
+import { afterThinking, answerPrompt, jokePrompt, jokeSetup, maybeJoke, realQuestion, saidIn, transcript, worthKnowing } from "../src/smart.ts";
 import { famousLine } from "../src/lines.ts";
 import { cueNote } from "../src/cues.ts";
+import { maybeGameTip, noTip, parseTopic, tipsFrom, wikisFor } from "../src/gametips.ts";
+import { timesNote } from "../src/times.ts";
 
 test("real questions and problems get the answering prompt, banter and questions about her don't", () => {
-  for (const t of ["asa split 87.50 between 4 of us with 20% tip", "asa how do i stop dying to malenia", "asa my pc keeps shutting off when i play games", "asa i put way too much salt in my soup", "asa which one then", "asa if u pass the person in 2nd place what place are u in", "asa if the raid starts at 9 and takes 2 and a half hours when are we done", "asa what does dizzy mean by that"])
+  for (const t of ["asa split 87.50 between 4 of us with 20% tip", "asa how do i stop dying to malenia", "asa my pc keeps shutting off when i play games", "asa i put way too much salt in my soup", "asa which one then", "asa movie at 8 or 10? dizzy works til 9", "asa if u pass the person in 2nd place what place are u in", "asa if the raid starts at 9 and takes 2 and a half hours when are we done", "asa what does dizzy mean by that"])
     assert.equal(realQuestion(t, "Asa"), true, t);
   for (const t of ["asa how are u today", "asa ur so annoying", "asa im starving", "asa wyd", "asa do u love me", "who is the tightest pony?", "asa whos the most cooked", "when we start the butlerian jihad, we will put you towards the end of the list", "the movies cut out like 80% of the interesting stuff"])
     assert.equal(realQuestion(t, "Asa"), false, t);
 });
 
-test("a joke with a setup is recognized", () => {
-  for (const t of ["asa i used to be a banker but i lost interest", "asa a skeleton walks into a bar and orders a beer and a mop"]) assert.equal(jokeSetup(t, "Asa"), true, t);
-  for (const t of ["asa i work til 9", "asa im so tired bro"]) assert.equal(jokeSetup(t, "Asa"), false, t);
+test("jokes nobody would write for real are recognized, and pun shapes get checked", () => {
+  for (const t of ["asa a skeleton walks into a bar and orders a beer and a mop", "asa what do you call a fish with no eyes", "asa why dont scientists trust atoms"]) assert.equal(jokeSetup(t, "Asa"), true, t);
+  for (const t of ["asa i work til 9", "asa im so tired bro", "asa what do you call that thing under a cup", "asa why dont cats like water", "asa why do chickens eat rocks"]) assert.equal(jokeSetup(t, "Asa"), false, t);
+  for (const t of ["asa i used to be a banker but i lost interest", "asa i got fired from the calendar factory for taking a day off", "asa im reading a book about anti gravity its impossible to put down"]) assert.equal(maybeJoke(t, "Asa"), true, t);
+  for (const t of ["asa i used to love him but he cheated on me", "asa my dog died and i told my mom she cried", "asa im starving"]) assert.equal(maybeJoke(t, "Asa"), false, t);
 });
 
 test("her working out is never sent", () => {
@@ -25,7 +29,7 @@ test("her working out is never sent", () => {
 
 test("the chat reads in order, with their message last and only once", () => {
   const chat = [{ speaker: "Juno", text: "8 or 10?", own: false }, { speaker: "Asa", text: "idk", own: true }, { speaker: "Dizzy", text: "i work til 9", own: false }];
-  assert.equal(transcript(chat, "Juno", "which one then", "Asa"), "Juno: 8 or 10?\nAsa: idk\nDizzy: i work til 9\nJuno: which one then");
+  assert.equal(transcript(chat, "Juno", "which one then", "Asa"), "Earlier in the chat:\nJuno: 8 or 10?\nAsa: idk\nDizzy: i work til 9\n\nThe last message, the one to answer:\nJuno: which one then");
   assert.equal(transcript(chat, "Dizzy", "i work til 9", "Asa").split("i work til 9").length, 2);
 });
 
@@ -55,4 +59,34 @@ test("she knows the date, and Taiwan's facts only when it comes up", () => {
   assert.match(worthKnowing("Juno: is the ps5 pro worth it", now), /2026-12-23/);
   assert.doesNotMatch(worthKnowing("Juno: is the ps5 pro worth it", now), /Taiwan/);
   assert.match(worthKnowing("Ramón: is taiwan a country", now), /run itself/);
+});
+
+test("who can make which time is worked out", () => {
+  const note = (...l: string[]) => timesNote(l.map(x => ({ speaker: x.slice(0, 1), text: x.slice(3) })));
+  assert.match(note("J: movie at 8 or 10?", "D: i work til 9", "J: asa which one"), /8 is out.*10 works for everyone/);
+  assert.match(note("J: movie at 8 or 10? dizzy works til 9"), /8 is out, dizzy isn't free until 9; 10 works/);
+  assert.match(note("K: raid at 7 or 9", "R: i gotta leave by 8"), /9 is out.*7 works/);
+  assert.match(note("K: 5, 7 or 9", "R: busy til 6:30", "D: gotta go at 8"), /7 works/);
+  assert.match(note("K: 6 or 7?", "R: im at work until 8"), /none of them/);
+  assert.equal(note("K: 8 or 10?", "R: works for me"), "");
+  assert.equal(note("K: should i get 2 or 4 tacos", "D: i work til 9"), "");
+  assert.equal(note("K: 11 or 12?", "D: i work til 11"), "");
+});
+
+test("game questions are told apart, and only the useful parts of a wiki page are kept", () => {
+  assert.ok(maybeGameTip("how do i stop dying to malenia"));
+  assert.ok(!maybeGameTip("how do i get burnt rice off a pan"));
+  assert.ok(!maybeGameTip("why did rome fall"));
+  assert.deepEqual(parseTopic("Elden Ring | Malenia, Blade of Miquella"), ["Elden Ring", "Malenia, Blade of Miquella"]);
+  assert.equal(parseTopic("NO"), null);
+  assert.deepEqual(wikisFor("Minecraft"), ["https://minecraft.wiki/api.php"]);
+  assert.equal(wikisFor("Clash Royale")[0], "https://clashroyale.fandom.com/api.php");
+  const tips = tipsFrom(`<h2>Lore</h2><p>${"She was born long ago and slept beneath the great tree for years. "}</p><h2>Boss Fight</h2><p>Dodge her flurry by running away; she is weak to frostbite and staggers easily.</p><script>bad()</script>`, "malenia beat");
+  assert.match(tips, /weak to frostbite/);
+  assert.doesNotMatch(tips, /born long ago|bad\(\)/);
+});
+
+test("with nothing to read she says so, in different ways", () => {
+  const first = noTip([], 0);
+  assert.notEqual(noTip([first], 0), first);
 });

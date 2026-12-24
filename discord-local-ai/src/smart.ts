@@ -13,7 +13,7 @@ const bare = (text: string, name: string) =>
 const ASKS = new RegExp([
   "^(?:so\\s+|but\\s+|ok\\s+|and\\s+|wait\\s+)?(?:how|why|what|whats|what's|who|whos|who's|when(?=\\s+(?:is|are|do|does|did|was|were|will|should|can)\\b)|whens|where|wheres|which|is|are|does|do|did|can|could|should|would|will|am)\\b",
   "\\bhow\\s+(?:do|does|to|can|much|many|long|far|old|big)\\b", "\\b(?:what|which)\\s+(?:one|time|day)\\b", "\\b(?:should|am|can)\\s+i\\b", "\\bwhat\\s+(?:does|do|is|are|happens|if)\\b",
-  "^if\\b.{4,120}\\b(?:what|whats|when|how|who|which|where)\\b", "\\bexplain\\b", "\\bback\\s+me\\s+up\\b", "\\bwho(?:'?s|\\s+is)\\s+right\\b", "\\bsettle\\s+(?:this|it|a)\\b", "\\bsplit\\s+\\$?\\d", "\\d\\s*(?:%|percent)\\s+(?:of\\s+\\$?\\d|tip\\b|off\\b)", "\\d\\s*[-+*/x]\\s*\\d", "\\bhelp\\s+me\\b"
+  "^if\\b.{4,120}\\b(?:what|whats|when|how|who|which|where)\\b", "\\bexplain\\b", "\\bback\\s+me\\s+up\\b", "\\bwho(?:'?s|\\s+is)\\s+right\\b", "\\bsettle\\s+(?:this|it|a)\\b", "\\bsplit\\s+\\$?\\d", "\\d\\s*(?:%|percent)\\s+(?:of\\s+\\$?\\d|tip\\b|off\\b)", "\\d\\s*[-+*/x]\\s*\\d", "\\bhelp\\s+me\\b", "\\b\\w+\\s+or\\s+\\w+(?:\\s\\w+){0,2}\\?"
 ].join("|"), "i");
 /** "my pc keeps shutting off", "i put too much salt in my soup": wants a fix, not a bit. */
 const PROBLEM = /\bmy\s+(?:\w+\s+){1,3}(?:keeps?|won'?t|wont|doesn'?t|doesnt|isn'?t|isnt|stopped|broke|crashe[sd]|is\s+(?:broken|stuck|frozen|leaking|lagging|overheating|not\s+\w+ing))\b|\bi\s+(?:put|added|used)\s+(?:way\s+)?too\s+(?:much|many)\b|\bi\s+(?:can'?t|cant)\s+(?:figure\s+out|get\s+(?:my|the|it|this)|connect|log\s*in|install)\b/i;
@@ -31,11 +31,18 @@ export function realQuestion(said: string, name: string): boolean {
   return (ASKS.test(t) || PROBLEM.test(t) || /\?\s*$/.test(t)) && !ABOUT_HER.test(t.replace(/\bhow\s+(?:do|can|would|should)\s+(?:u|you)\b/gi, "how to").replace(/^if\s+(?:u|you)\b.*/i, "if"));
 }
 
-/** A joke with a setup: the point is a word with two meanings. */
+/** A joke with a setup nobody would write for real. */
 export function jokeSetup(said: string, name: string): boolean {
   const t = bare(said, name);
-  return /\bi\s+(?:used\s+to|once|tried\s+to)\s+(?:be|work|have|had|date|dated|own|read)\b.{3,80}\b(?:but|until|then|so)\b|\bwalks?\s+into\s+a\s+bar\b|^(?:why\s+(?:did|do|does|don'?t|dont|was|is|are|can'?t|cant)\s+(?:the|a|an)?\s*\w+.{0,80}\bbecause\b)|\bknock\s+knock\b|\bwhat\s+do\s+(?:u|you)\s+(?:call|get\s+when)\b|\bim(?:pasta|peccable\s+timing)\b|\bi'?m\s+reading\s+a\s+book\s+(?:about|on)\b/i.test(t);
+  return /\bwalks?\s+into\s+a\s+bar\b|^why\s+(?:did|do|does|don'?t|dont|was|is|are|can'?t|cant)\s+.{3,80}\bbecause\b|\bknock\s+knock\b|\bwhat\s+do\s+(?:u|you)\s+(?:call\s+an?\b|get\s+when\s+(?:u|you)\s+cross\b)|\bim(?:pasta|peccable\s+timing)\b|\bwhy\s+(?:do\s+not|don'?t|dont|did|do|was)\s+(?:the\s+|a\s+)?(?:scientists?|skeletons?|chickens?|scarecrows?|bicycles?|golfers?|math\s+books?|tomato(?:es)?|cookies?|oysters?|eggs?|ghosts?|cows?)\s+(?!like|eat|need|drink|have\s+to)\w+/i.test(t);
 }
+/** Shaped like one ("i used to be a banker but i lost interest"), which real stories are too: ask before treating it as a joke. */
+export function maybeJoke(said: string, name: string): boolean {
+  const t = bare(said, name);
+  if (t.length > 220 || t.split(" ").length < 6 || (seriousMessage(t) && !/\b(?:fired|job)\b/i.test(t)) || /\b(?:cheated|died|dead|passed\s+away|hospital|divorc\w*|miss\s+(?:him|her|them)|broke\s+up)\b/i.test(t)) return false;
+  return /\bi\s+used\s+to\b|\bi\s+(?:just\s+)?(?:got|was)\s+fired\s+from\s+(?:the|a|an|my\s+job\s+at)\b|\bi\s+told\s+my\s+\w+\s+(?:she|he|they|to)\b|\bi'?m\s+(?:reading|writing)\s+a\s+book\b|\bi'?m\s+on\s+a\s+\w+\s+diet\b|\bdid\s+(?:u|you)\s+hear\s+about\s+the\b|\bmy\s+(?:dog|cat|wife|husband|girlfriend|boyfriend|doctor|therapist)\s+(?:ate|said|told|left|asked|keeps?|is\s+(?:mad|upset))\b.{12,}|\bso\s+much\s+in\s+common\b|\bi(?:'?d|\s+would)\s+tell\s+(?:u|you)\s+an?\b|\bi\s+(?:quit|lost)\s+my\s+job\s+(?:at|as)\b|^why\s+did\s+the\b/i.test(t);
+}
+export const JOKE_CHECK = "Is this message a pun, or a joke with a punchline? Someone just telling what happened, complaining or asking a real question is not. Write only YES or NO.";
 
 const VOICE = (name: string) => `You are ${name}, a sharp, dry-witted friend in a small Discord group.`;
 const LIMITS = " Pick a side when it's an opinion, politics included, and say it bluntly, but never insult a whole group of people. Never mention being an AI.";
@@ -47,7 +54,7 @@ export function answerPrompt(name: string, extra = ""): string {
 }
 export function jokePrompt(name: string): string {
   return VOICE(name) + " The last message is a joke or a setup for one." +
-    "\nFirst, on one line starting with '#': the word or idea with two meanings, and what both meanings are. Then a last line starting with 'SAY:' with only your message: show you got it, by groaning at it, rating it, or topping it with another play on the same theme. If it's a question, guess the punchline. Lowercase, one short line, no emoji, never explain the joke.";
+    "\nFirst, on one line starting with '#': the word or idea with two meanings, and what both meanings are. Then a last line starting with 'SAY:' with only your message: show you got it, by groaning at it, rating it, or topping it with another play on the same theme. If it's a question, guess the punchline. Lowercase, one short line, no emoji, never explain the joke. If it turns out to be a real question or something that really happened, just answer that like a friend would.";
 }
 
 /**
@@ -66,7 +73,9 @@ export function transcript(lines: ChatLineLike[], speaker: string, said: string,
   const last = lines.at(-1), rest = lines.filter(l => !(l.speaker === speaker && clean(l.text) === clean(said) && (l === last || !l.own)));
   const before = rest.slice(-10).map(l => `${l.own ? name : l.speaker}: ${clean(l.text)}`);
   const quoted = replyingTo && !lines.slice(-10).some(l => clean(l.text) === clean(replyingTo.said)) ? [`${replyingTo.speaker}: ${clean(replyingTo.said)}`] : [];
-  return [...before, ...quoted, `${speaker}: ${said.trim()}`].join("\n");
+  const earlier = [...before, ...quoted];
+  // Without the split she sometimes answered a question from earlier in the chat again.
+  return (earlier.length ? `Earlier in the chat:\n${earlier.join("\n")}\n\nThe last message, the one to answer:\n` : "") + `${speaker}: ${said.trim()}`;
 }
 
 /** Her message without the working out, or "" when she never got to it. */
