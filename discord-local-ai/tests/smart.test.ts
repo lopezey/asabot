@@ -1,10 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { afterThinking, answerPrompt, jokePrompt, jokeSetup, maybeJoke, realQuestion, saidIn, transcript, worthKnowing } from "../src/smart.ts";
+import { afterThinking, answerPrompt, jokePrompt, jokeSetup, maybeJoke, realQuestion, transcript, worthKnowing } from "../src/smart.ts";
 import { famousLine } from "../src/lines.ts";
 import { cueNote } from "../src/cues.ts";
 import { maybeGameTip, noTip, parseTopic, tipsFrom, wikisFor } from "../src/gametips.ts";
 import { timesNote } from "../src/times.ts";
+import { deadlockFacts, readHero, readItem } from "../src/deadlock.ts";
+import { comeback, riddle } from "../src/puns.ts";
+import { spokenPhrases, workedAnswer, type Turn } from "../src/surfaces.ts";
 
 test("real questions and problems get the answering prompt, banter and questions about her don't", () => {
   for (const t of ["asa split 87.50 between 4 of us with 20% tip", "asa how do i stop dying to malenia", "asa my pc keeps shutting off when i play games", "asa i put way too much salt in my soup", "asa which one then", "asa movie at 8 or 10? dizzy works til 9", "asa if u pass the person in 2nd place what place are u in", "asa if the raid starts at 9 and takes 2 and a half hours when are we done", "asa what does dizzy mean by that"])
@@ -49,11 +52,6 @@ test("famous lines and misread moments are pointed out, ordinary ones aren't", (
   assert.ok(ways.size >= 3);
 });
 
-test("kept chat lines read as what was said", () => {
-  assert.equal(saidIn('{"speaker":"Juno","said":"8 or 10?"}'), "8 or 10?");
-  assert.equal(saidIn("plain text"), "plain text");
-});
-
 test("she knows the date, and Taiwan's facts only when it comes up", () => {
   const now = new Date("2026-12-23T12:00:00Z");
   assert.match(worthKnowing("Juno: is the ps5 pro worth it", now), /2026-12-23/);
@@ -89,4 +87,48 @@ test("game questions are told apart, and only the useful parts of a wiki page ar
 test("with nothing to read she says so, in different ways", () => {
   const first = noTip([], 0);
   assert.notEqual(noTip([first], 0), first);
+});
+
+test("Deadlock tips come from the match numbers", () => {
+  const pick = (item_id: number, pick_pct: number, winrate_pct: number) => ({ item_id, pick_pct, winrate_pct });
+  const heroes = [readHero({ id: 1, name: "Haze", description: { role: "Sprays <b>bullets</b>", playstyle: "Up close." }, popular_items: { early_game: [pick(10, 60, 55), pick(11, 2, 90)], mid_game: [], late_game: [] } }),
+    readHero({ id: 2, name: "Lady Geist", description: {}, popular_items: { early_game: [pick(12, 40, 50)] } })];
+  const items = [readItem({ id: 10, name: "Rapid Rounds", item_slot_type: "weapon", cost: 800, properties: {} }), readItem({ id: 11, name: "Rare Thing", item_slot_type: "weapon", properties: {} }),
+    readItem({ id: 12, name: "Metal Skin", item_slot_type: "vitality", cost: 3200, description: { desc: "Become <span>immune to bullets</span>." }, properties: {} })];
+  const against = deadlockFacts("how do i counter haze", heroes, items, [{ hero_id: 2, enemy_hero_id: 1, wins: 2600, matches_played: 5000 }]);
+  assert.match(against, /Lady Geist \(wins 52%\)/);
+  assert.match(against, /gun damage, so items that block it help: Metal Skin/);
+  const build = deadlockFacts("best build for haze", heroes, items, []);
+  assert.match(build, /early: Rapid Rounds/);
+  assert.doesNotMatch(build, /Rare Thing/);
+  assert.match(deadlockFacts("what does metal skin do", heroes, items, []), /immune to bullets/);
+  assert.match(deadlockFacts("what do i build on geist", heroes, items, []), /Lady Geist/);
+  assert.equal(deadlockFacts("best map", heroes, items, []), "");
+  const misheard = [readHero({ id: 3, name: "Vindicta", description: {} }), readHero({ id: 4, name: "Seven", description: {} })];
+  assert.match(deadlockFacts("what should i build on vindic2", misheard, items, []), /Vindicta/);
+  assert.equal(deadlockFacts("what even is the best way to indicate lanes", misheard, items, []), "");
+});
+
+test("a pun gets a different comeback each time, a riddle its punchline", () => {
+  const pun = "i used to be a banker but i lost interest", said: string[] = [];
+  for (let i = 0; i < 20; i++) said.push(comeback(pun, said));
+  assert.equal(new Set(said).size, 20);
+  assert.match(comeback(pun, [], () => 0), /withdrawal/);
+  for (const waiting of ["what do you call a bear with no teeth", "knock knock", "a horse walks into a bar"]) assert.equal(comeback(waiting, []), "");
+  assert.ok(riddle("what do you call a bear with no teeth"));
+  assert.ok(!riddle("i used to be a banker but i lost interest"));
+  assert.match(jokePrompt("Asa", "what do you call a bear with no teeth"), /only the punchline/);
+});
+
+test("spoken answers have no symbols and come a sentence at a time", () => {
+  assert.deepEqual(spokenPhrases("each pays $26.25. dig at y=-58!"), ["each pays 26 dollars and 25 cents.", "dig at Y negative 58!"]);
+});
+
+test("banter isn't worked out, and a question on a call is", async () => {
+  const turn = (said: string): Turn => ({ name: "Asa", speaker: "Juno", said, recent: [], opinions: [] });
+  let calls = 0;
+  const ask = async () => { calls++; return "# 105 over 4\nSAY: 26.25 each"; };
+  assert.equal(await workedAnswer(turn("Asa, im starving"), [], {}, ask, async () => []), "");
+  assert.equal(calls, 0);
+  assert.equal(await workedAnswer(turn("Asa. Split 87.50 between 4 of us"), [], { spoken: true }, ask, async () => []), "26.25 each");
 });

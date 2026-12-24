@@ -10,7 +10,7 @@
     <img src="https://img.shields.io/badge/Python-3.11-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.11" />
     <img src="https://img.shields.io/badge/.NET-8_Tray_App-512BD4?style=flat-square&logo=dotnet&logoColor=white" alt=".NET 8" />
     <img src="https://img.shields.io/badge/Docker-GHCR_CPU_%26_GPU-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker" />
-    <img src="https://img.shields.io/badge/Tests-192_Passing-2ea44f?style=flat-square" alt="192 Tests Passing" />
+    <img src="https://img.shields.io/badge/Tests-195_Passing-2ea44f?style=flat-square" alt="195 Tests Passing" />
   </p>
 
   <p>
@@ -90,6 +90,8 @@ flowchart LR
 │   │   ├── patches.ts        # Official patch notes from Steam, Riot, Blizzard and Mojang
 │   │   ├── smart.ts          # Real questions and jokes: worked out first, then answered
 │   │   ├── gametips.ts       # Game tips read from the game's own wiki
+│   │   ├── deadlock.ts       # Deadlock builds and counters from match numbers (deadlock-api.com)
+│   │   ├── puns.ts           # Comebacks to puns
 │   │   ├── patchalerts.ts    # Posts about new patches (off by default)
 │   │   ├── butler.ts         # Unraid disk, parity & Docker watcher
 │   │   ├── telegram.ts       # Telegram long-polling bridge
@@ -102,7 +104,7 @@ flowchart LR
 │   ├── launcher/             # .NET 8 Windows tray app (Asa.csproj, Program.cs, asa.ico)
 │   ├── tools/                # Style training, backfill, meme captioning & voice ref scripts
 │   ├── Dockerfile            # Single-container Linux image (:cpu & :latest)
-│   └── tests/                # 192 automated unit & integration tests
+│   └── tests/                # 195 automated unit & integration tests
 ├── docker-compose.yml        # Multi-service Docker Compose setup
 ├── Start Asa.cmd             # Windows direct launcher
 ├── Train Asa.cmd             # Launch local style trainer UI

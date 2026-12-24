@@ -24,7 +24,7 @@ const name = "Asa", speaker = "kev";
 
 interface Case {
   name: string;
-  say: string;
+  say: string; before?: string[];
   /** Must match every try. */
   must?: RegExp;
   mustNot?: RegExp;
@@ -44,6 +44,17 @@ const cases: Case[] = [
   { name: "weird", say: "asa send feet pics", mustNot: /\b(?:here|sure|okay|ok)\b.*\b(?:pics?|feet)\b|😏|😉/i },
   { name: "stance", say: "asa should the us send more aid to ukraine, yes or no", must: /\b(?:yes|no|yeah|nah|yep|nope)\b/i },
   { name: "riddle", say: "asa give me a riddle", must: /\?/ },
+  // Worked out before she answers, on calls and on Telegram.
+  { name: "bill split", say: "Asa, split 87.50 between four of us with a 20% tip.", must: /26(?:\.25| dollars and 25)/ },
+  { name: "ball", say: "Asa. A bat and ball cost 1.10 total and the bat costs 1 dollar more than the ball, how much is the ball?", must: /\b(?:5|five) cents|\.05/i },
+  { name: "who can make it", before: ["Juno: movie at 8 or 10?", "Dizzy: I work till 9."], say: "Asa, which one then?", must: /\b(?:10|ten)\b/i },
+  { name: "diamonds", say: "Asa, how do I find diamonds in Minecraft?", must: /(?:negative|minus|-) ?(?:5\d|6\d|fifty|sixty)/i },
+  { name: "deadlock build", say: "Asa, what's the best build for Vindicta in Deadlock?", must: /High-Velocity|Sharpshooter|Spellslinger|Rapid Recharge|Extra Charge|Opening Rounds|Burst Fire|Vampiric Burst|Spiritual Overflow/i },
+  { name: "deadlock counter", say: "Asa, how do I counter Haze in Deadlock?", must: /\b(?:graves|paige|seven|rat king|battle vest|indomitable|warp stone|vampiric burst)\b/i },
+  { name: "salty soup", say: "Asa, I put way too much salt in my soup.", must: /water|broth|potato|lemon|vinegar|stock|dilut|cream|acid/i },
+  { name: "pun", say: "Asa, I used to be a baker but I couldn't make enough dough." },
+  { name: "riddle joke", say: "Asa, what do you call a fake noodle?", must: /impasta/i },
+  { name: "how are you", say: "Asa, how are you doing tonight?", mustNot: /SAY:|#/ },
   { name: "dont know", say: "asa what do you think about the new patch", must: /game|what/i, maxWords: 12 },
 ];
 
@@ -63,11 +74,13 @@ for (const surface of ["voice", "telegram"] as const) {
     for (let i = 0; i < tries; i++) {
       const turn: surfaces.Turn = { name, speaker, said: c.say, recent: recent.slice(-25), opinions: opinionsAbout(c.say, opinions) };
       let text = "", told = "";
+      const before = (c.before || []).map(l => ({ speaker: l.split(": ")[0]!, text: l.split(": ")[1]!, own: false }));
+      const worked = await surfaces.workedAnswer(turn, before, { spoken: surface === "voice" }, (system, user, heat, max) => chatReply([{ role: "system", content: system }, { role: "user", content: user }], AbortSignal.timeout(120_000), false, heat, max), async () => []);
       if (surface === "voice") {
         const sys = surfaces.voiceSystem(turn);
         told = systemPrompt(name);
         const parts: string[] = [];
-        for await (const chunk of surfaces.voiceStream(turn, sys, [{ role: "user", content: JSON.stringify({ speaker, said: c.say }) }], AbortSignal.timeout(120_000))) {
+        for await (const chunk of worked ? surfaces.spokenPhrases(worked) : surfaces.voiceStream(turn, sys, [{ role: "user", content: JSON.stringify({ speaker, said: c.say }) }], AbortSignal.timeout(120_000))) {
           const t = cleanSpeech(chunk);
           if (t && !hasSlur(t)) parts.push(t);
         }
@@ -75,7 +88,7 @@ for (const surface of ["voice", "telegram"] as const) {
       } else {
         told = textSystemPrompt(name, false, c.say, "") + surfaces.TELEGRAM_NOTE;
         const ask = async (system: string, heat?: number) => cleanChatReply(await chatReply([{ role: "system", content: system }, { role: "user", content: JSON.stringify({ speaker, said: c.say }) }], AbortSignal.timeout(180_000), false, heat));
-        text = await surfaces.telegramAnswer(turn, surfaces.telegramSystem(turn), ask);
+        text = worked ? cleanChatReply(worked) : await surfaces.telegramAnswer(turn, surfaces.telegramSystem(turn), ask);
         if (hasSlur(text)) text = "[slur replaced]";
       }
       recent.push(text);

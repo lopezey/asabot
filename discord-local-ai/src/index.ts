@@ -26,7 +26,8 @@ import { needsWebSearch, webSearch, formatSearchContext, fetchImageAsBase64,
   decodeAudioUrlTo16kPcm } from "./media.ts";
 import { computeWrapped, formatWrapped, monthPeriod, yearPeriod, dueRecaps, loadWrappedState, saveWrappedState, type Period, type Award } from "./wrapped.ts";
 import { hasSlur, insteadOfSlur } from "./slurs.ts";
-import { realQuestion, jokeSetup, maybeJoke, JOKE_CHECK, answerPrompt, jokePrompt, transcript, afterThinking, saidIn, worthKnowing } from "./smart.ts";
+import { comeback as punComeback } from "./puns.ts";
+import { realQuestion, jokeSetup, answerPrompt, jokePrompt, transcript, afterThinking, worthKnowing } from "./smart.ts";
 import { gameTips, maybeGameTip, noTip, NOT_FOUND } from "./gametips.ts";
 import { timesNote } from "./times.ts";
 import { persona, opinionsPrompt, favoriteAsked, readsFromFile } from "./persona.ts";
@@ -38,7 +39,7 @@ import { patchPrompt, patchOfWhat } from "./patches.ts";
 import { Planner, birthdayWish, discordTime, plainTime, type Asker } from "./planner.ts";
 import { PatchAlerts } from "./patchalerts.ts";
 import { dateName } from "./when.ts";
-import { voiceSystem, voiceStream, asksWhich, notesFor, telegramSystem, telegramAnswer, patchTake, factChecked, type Turn } from "./surfaces.ts";
+import { voiceSystem, voiceStream, asksWhich, notesFor, telegramSystem, telegramAnswer, patchTake, factChecked, kindOf, workedAnswer, spokenPhrases, type AskOnce, type Turn } from "./surfaces.ts";
 import { TelegramBridge, parseLinks, type TelegramIncoming, type TelegramReply } from "./telegram.ts";
 import { currentConversation, toTurns, fitTurns, CONVERSATION_NOTE, type ChatLine } from "./conversation.ts";
 import { parseImagineIntent, generateComfyImage, planVisualRequest, extractEmbeddedImagine, asksForVisual, conversationContext, ImageCooldownError, ImageRefusedError, sexualImageRequest } from "./comfy.ts";
@@ -312,11 +313,15 @@ class Call {
       const asker=turns.at(-1)!;
       const ready=!isTestRun&&asker.id?planner.answer(turns.filter(t=>t.id===asker.id).map(t=>t.text).join(" "),{userId:asker.id,place:{kind:"server",channelId:this.channel.id},now:new Date(),time:plainTime,names:memberIds()}):null;
       const notes=isTestRun||ready?undefined:await notesFor(combinedSaid,name,chat,signal);
-      const searchResults=!isTestRun&&!ready&&notes===undefined&&!opinionOnNew(combinedSaid,name)&&needsWebSearch(combinedSaid)?await webSearch(combinedSaid,signal):[];
+      const searchResults=!isTestRun&&!ready&&notes===undefined&&!opinionOnNew(combinedSaid,name)&&!(maybeGameTip(combinedSaid)&&realQuestion(combinedSaid,name))&&needsWebSearch(combinedSaid)?await webSearch(combinedSaid,signal):[];
       const turn:Turn={name,speaker:turns.at(-1)!.name,said:combinedSaid,recent:recentOwn,older:olderOwn,opinions:persona.about(combinedSaid),chat,notes,ready};
       const sys=voiceSystem(turn,(isTestRun?"":store.memoryPromptSection(name,{said:combinedSaid})+(store.styleEnabled?corpus.promptSection(combinedSaid,{k:6}):""))+formatSearchContext(searchResults),
         isTestRun?"":store.stylePromptSection("voice",corpus.size<200));
-      for await(const chunk of voiceStream(turn,sys,this.memory,signal)){
+      // A real question or a joke is worked out before she speaks, from what the last person said.
+      const own=turns.slice(turns.findLastIndex(t=>t.name!==asker.name)+1).map(t=>t.text).join(" ");
+      const earlier=[...saidLines(this.memory.slice(0,-1),asker.name),...turns.slice(0,-1).filter(t=>t.name!==asker.name).map(t=>({speaker:t.name,text:t.text,own:false}))];
+      const worked=isTestRun?"":await workedAnswer({...turn,said:own},earlier,{results:searchResults,spoken:true,signal,memory:store.memoryPromptSection(name,{said:own})},askOnce(signal),q=>webSearch(q,signal)).catch(()=>"");
+      for await(const chunk of worked?spokenPhrases(worked):voiceStream(turn,sys,this.memory,signal)){
         if(signal.aborted||!this.ready)break;
         const text=cleanSpeech(chunk);if(!text||hasSlur(text))continue;
         // Synthesize only one phrase ahead while the previous one is playing.
@@ -1106,7 +1111,7 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       const plain=!vague&&!notes&&!chimeIn&&!fromBot&&!allowVisual&&!visionImg&&!serverInfo&&!catchupContext&&!naming&&!about&&!opinions.length&&!batch?.overheard&&!hasOwnAngle(asked.said,name,hers);
       // "pick one that works" with times on the table is a question too.
       const times=plain&&!jokeSetup(asked.said,name)&&/\b(?:which|when|what|time|pick|choose|so|or|works?|decide)\b/i.test(asked.said)?timesNote([...conversation.slice(-10),{speaker:asked.speaker,text:asked.said}]):"";
-      const smart=!plain?null:times?"question" as const:await kindOf(asked.said,within(chatTimeoutMs));
+      const smart=!plain?null:times?"question" as const:await kindOf(asked.said,name,askOnce(within(chatTimeoutMs)));
       const banter=!smart&&!vague&&!notes&&!chimeIn&&!allowVisual&&!visionImg&&!serverInfo&&!searchResults.length&&!catchupContext&&!bareReplying&&
         !weirdMessage(said)&&!asksToNameSomeone(said)&&!asksAboutChat(said)&&!about&&!swapsPart(said)&&casualTurn(said,"ok");
 
@@ -1128,14 +1133,14 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       const tips=smart==="question"&&!searchResults.length?await gameTips(asked.said,conversation.slice(-4).map(l=>l.text).filter(t=>t!==asked.said),(system,user)=>chatReply([{role:"system",content:system},{role:"user",content:user}],within(chatTimeoutMs),false,0,30)):"";
       if(!tips&&smart&&wikiFirst&&lookItUp&&!isTestRun&&needsWebSearch(said))searchResults=await webSearch(said);
       const checkedFacts=(tips===NOT_FOUND?"":tips)+times;
-      const askSmart=(found="")=>chatReply([{role:"system",content:smart==="joke"?jokePrompt(name):answerPrompt(name,(isTestRun?"":store.memoryPromptSection(name,{userId:msg.author.id,speaker,dm:!msg.inGuild(),said:asked.said,people:chatNames}))+worthKnowing(chatText)+checkedFacts+formatSearchContext(searchResults)+found)},
+      const askSmart=(found="")=>chatReply([{role:"system",content:smart==="joke"?jokePrompt(name,asked.said):answerPrompt(name,(isTestRun?"":store.memoryPromptSection(name,{userId:msg.author.id,speaker,dm:!msg.inGuild(),said:asked.said,people:chatNames}))+worthKnowing(chatText)+checkedFacts+formatSearchContext(searchResults)+found)},
         {role:"user",content:chatText}],within(chatTimeoutMs),false,smart==="joke"?undefined:0.4);
       const task=!banter&&!chimeIn&&!naming&&!about&&!weirdMessage(said)&&!asksAdvice(said)&&!casualTurn(said,"ok");
       const heat=asksAboutChat(said)?0:task?0.3:undefined;
       // Asked about a friend she has nothing on: no point asking the model to admit it.
       const nothingOn=about&&!about.said.length&&!about.notes.length;
       let rawReply=nothingOn?(about.name===speaker?knowsNothingOfYou(recentOwn):noClue(about.name,recentOwn)):vague?vague:
-        tips===NOT_FOUND?noTip(recentOwn):smart?afterThinking(await askSmart()):"";
+        tips===NOT_FOUND?noTip(recentOwn):smart==="joke"&&punComeback(asked.said,recentOwn)||(smart?afterThinking(await askSmart()):"");
       if(!rawReply&&!vague&&!nothingOn)rawReply=await chatReply(prompt(replySys),within(chatTimeoutMs),false,heat);
       const searchReq=rawReply.match(/^\s*\[\[\s*SEARCH\s*:\s*([^\]]+?)\s*\]\]\s*$/i);
       let answerSys=replySys;
@@ -1733,12 +1738,11 @@ function startButler(guild:Guild){
   void tick().catch(err=>console.error("Server check failed:",(err as Error).message));
 }
 
-/** A joke, a question with a right answer, or neither. Things shaped like a pun get a quick yes or no from her model. */
-async function kindOf(said:string,signal:AbortSignal):Promise<"joke"|"question"|null>{
-  if(jokeSetup(said,name))return "joke";
-  if(maybeJoke(said,name)&&/^\W*yes\b/i.test(await chatReply([{role:"system",content:JOKE_CHECK},{role:"user",content:said}],signal,false,0,3).catch(()=>"")))return "joke";
-  return realQuestion(said,name)?"question":null;
-}
+/** One go at her model, for the short questions code asks it. */
+const askOnce=(signal:AbortSignal):AskOnce=>(system,user,heat,max)=>chatReply([{role:"system",content:system},{role:"user",content:user}],signal,false,heat,max);
+/** Who said what, out of a kept thread. One turn can hold several people's lines. */
+const saidLines=(thread:{role:string;content:string}[],speaker:string)=>thread.flatMap(l=>l.role==="assistant"?[{speaker:name,text:l.content,own:true}]:
+  l.content.split("\n").map(line=>{try{const v=JSON.parse(line);return {speaker:String(v.speaker||speaker),text:String(v.said??""),own:false}}catch{return {speaker,text:line,own:false}}}));
 
 // ---- Telegram ----
 
@@ -1796,7 +1800,7 @@ async function telegramReply(m:TelegramIncoming):Promise<TelegramReply>{
     const chat=thread.map(m=>m.content);
     const notes=serverInfo||asksAboutChat(said)?undefined:await notesFor(said,name,chat);
     const wikiFirst=maybeGameTip(said)&&realQuestion(said,name);
-    let searchResults=!serverInfo&&notes===undefined&&!opinionOnNew(said,name)&&!asksHerTaste(said)&&!asksAboutChat(said)&&!wikiFirst&&needsWebSearch(said)?await webSearch(said):[];
+    const searchResults=!serverInfo&&notes===undefined&&!opinionOnNew(said,name)&&!asksHerTaste(said)&&!asksAboutChat(said)&&!wikiFirst&&needsWebSearch(said)?await webSearch(said):[];
     const learnStyle=store.styleEnabled;
     const examples=learnStyle?corpus.examplesFor(said):{section:"",lines:[] as string[]};
     const group=learnStyle?corpus.styleModel():undefined;
@@ -1812,22 +1816,9 @@ async function telegramReply(m:TelegramIncoming):Promise<TelegramReply>{
       }
       return cleanChatReply((extractEmbeddedImagine(raw)?.cleanReply??raw).replace(/\[\[\s*SEARCH\s*:[^\]]*\]\]/gi,"")).trim();
     };
-    const smart=serverInfo||photo||notes!==undefined||turn.opinions.length||hasOwnAngle(said,name,turn.afterHers?chat.at(-1)||"":"")?null:await kindOf(said,AbortSignal.timeout(chatTimeoutMs));
     // An answer worked out first, like on Discord; her usual way when that comes to nothing.
-    let worked="";
-    if(smart){
-      const lines=thread.map(l=>({speaker:l.role==="assistant"?name:speaker,text:l.role==="assistant"?l.content:saidIn(l.content),own:l.role==="assistant"}));
-      const chatText=transcript(lines,speaker,said,name);
-      const tips=smart==="question"&&!searchResults.length?await gameTips(said,lines.slice(-4).map(l=>l.text),(system,user)=>chatReply([{role:"system",content:system},{role:"user",content:user}],AbortSignal.timeout(chatTimeoutMs),false,0,30)):"";
-      if(!tips&&wikiFirst&&!notes&&needsWebSearch(said))searchResults=await webSearch(said);
-      const checkedFacts=(tips===NOT_FOUND?"":tips)+(smart==="question"?timesNote([...lines.slice(-10),{speaker,text:said}]):"");
-      const think=async(found="")=>afterThinking(await chatReply([{role:"system",content:smart==="joke"?jokePrompt(name):answerPrompt(name,store.memoryPromptSection(name,{userId:m.discordUserId,speaker,dm:true,said,people:[speaker]})+worthKnowing(chatText)+checkedFacts+formatSearchContext(searchResults)+found)},
-        {role:"user",content:chatText}],AbortSignal.timeout(chatTimeoutMs),false,smart==="joke"?undefined:0.4).catch(()=>""));
-      worked=tips===NOT_FOUND?noTip(recentOwn):await think();
-      const wants=worked.match(/^\s*\[\[\s*SEARCH\s*:\s*([^\]]+?)\s*\]\]\s*$/i);
-      if(wants)worked=process.env.WEB_SEARCH==="false"?"":await think(formatSearchContext(await webSearch(wants[1].trim()))+NO_MORE_SEARCH);
-      worked=cleanChatReply(worked.replace(/\[\[\s*SEARCH\s*:[^\]]*\]\]/gi,"")).trim();
-    }
+    const worked=serverInfo||photo?"":cleanChatReply(await workedAnswer(turn,saidLines(thread,speaker),{results:searchResults,
+      memory:store.memoryPromptSection(name,{userId:m.discordUserId,speaker,dm:true,said,people:[speaker]})},askOnce(AbortSignal.timeout(chatTimeoutMs)),q=>webSearch(q)).catch(()=>"")).trim();
     let out=(worked&&!hasSlur(worked)?worked:"")||(await telegramAnswer(turn,sys,ask))||"lol";
     if(hasSlur(out))out=insteadOfSlur();
     rememberOwn(out);

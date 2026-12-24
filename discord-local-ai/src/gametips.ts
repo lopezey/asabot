@@ -3,11 +3,13 @@
  * years old or made up ("diamonds are at y 15"), and it never asks to look one up, so the code does:
  * a short question to the model names the game and the thing, and the wiki's public search does the rest.
  */
+import { deadlockTips } from "./deadlock.ts";
+
 const UA = { "User-Agent": "AsaDiscordBot/1.0 (personal Discord bot)" };
 export type Ask = (system: string, user: string) => Promise<string>;
 
 /** "how do i beat", "best build for", "where do i find": the kind of question a wiki answers. */
-const HOW_TO = /\bhow\s+(?:do|does|can|should|would|to|tf|the\s+(?:hell|fuck))\b|\bwhere\s+(?:do|can|is|are|to)\b|\b(?:best|good|better|meta)\s+(?:\w+\s+){0,2}(?:way|build|weapon|gun|deck|team|comp|class|loadout|item|items|armor|starter|spot|place|level|strat|strategy|setup|counter|perk|perks)\b|\bwhat\s+(?:build|weapon|class|level|armor|item|items|deck)\b|\b(?:tips|help)\s+(?:for|on|with|against)\b|\bstuck\s+(?:on|at|in)\b|\bkeep\s+(?:dying|losing)\b|\bcounters?\b/i;
+const HOW_TO = /\bhow\s+(?:do|does|can|should|would|to|tf|the\s+(?:hell|fuck))\b|\bwhere\s+(?:do|can|is|are|to)\b|\b(?:best|good|better|meta)\s+(?:\w+\s+){0,2}(?:way|build|weapon|gun|deck|team|comp|class|loadout|item|items|armor|starter|spot|place|level|strat|strategy|setup|counter|perk|perks)\b|\bwhat\s+(?:build|weapon|class|level|armor|item|items|deck)\b|\b(?:tips|help)\s+(?:for|on|with|against)\b|\bstuck\s+(?:on|at|in)\b|\bkeep\s+(?:dying|losing)\b|\bcounters?\b|\bwhat\s+(?:should|do|can|would)\s+(?:i|we|u|you)\s+(?:build|buy|run|level|max|upgrade)\b|\bwhat\s+(?:does|do)\s+.{2,40}\s+do\s+in\b|\b(?:what|who)\s+(?:beats?|counters?|is\s+good\s+(?:against|vs))\b/i;
 /** Things around the house, work and people aren't on a game wiki. */
 const NOT_GAME = /\b(?:my\s+(?:boss|mom|dad|ex|girl|gf|bf|wife|husband|landlord|teacher|phone|wifi|router|pc|laptop|car|skin|hair|resume|dog|cat)|resume|job|interview|recipe|cook|fry|boil|bake|rice|egg|eggs|stain|laundry|taxes|rent|weather|sleep|date|marry|math|spell|tip)\b/i;
 
@@ -98,9 +100,15 @@ export function noTip(recent: string[], random = Math.random()): string {
 /** Tips for the prompt, or "" when it isn't about a game . NOT_FOUND when it is and there was nothing to read. */
 export async function gameTips(said: string, before: string[], ask: Ask, signal?: AbortSignal): Promise<string> {
   if (!maybeGameTip(said) || process.env.WEB_SEARCH === "false") return "";
-  const topic = parseTopic(await ask(NAME_IT, (before.length ? `Said just before: ${before.slice(-3).join(" / ").slice(-300)}\n` : "") + `The question: ${said}`).catch(() => ""));
+  const named: [string, string] | null = /\bdeadlock\b/i.test(said) ? ["Deadlock", ""] : null;
+  const topic = named ?? parseTopic(await ask(NAME_IT, (before.length ? `Said just before: ${before.slice(-3).join(" / ").slice(-300)}\n` : "") + `The question: ${said}`).catch(() => ""));
   if (!topic) return "";
   const [game, page] = topic, limit = AbortSignal.timeout(6000), sig = signal ? AbortSignal.any([signal, limit]) : limit;
+  const fromDeadlock = async () => {
+    const facts = await deadlockTips(said + " " + page, sig).catch(() => "");
+    return facts ? `\nAbout Deadlock, from this month's matches. Your answer has to come from this, not from memory: name the few items or heroes that help most with what they asked, and no others.\n${facts}` : "";
+  };
+  if (/^deadlock\b/i.test(game)) return await fromDeadlock() || NOT_FOUND;
   const read = (await Promise.all(wikisFor(game).map(api => readWiki(api, page, said, sig).catch(() => null)))).find(Boolean);
   if (!read) return NOT_FOUND;
   return `\nFrom the ${game} wiki page "${read.title}". Your tip has to come from this, not from memory: pick the one or two things that help most with what they asked, exact numbers and names included.\n${read.tips}`;

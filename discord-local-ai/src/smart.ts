@@ -4,13 +4,15 @@
  * working out before it speaks, which is never sent.
  */
 import { asksAboutChat, asksForAction, asksHerTaste, asksToNameSomeone, funAboutSomeone, seriousMessage, weirdMessage } from "./policy.ts";
+import { riddle } from "./puns.ts";
 
 export interface ChatLineLike { speaker: string; text: string; own: boolean }
 
-const bare = (text: string, name: string) =>
-  text.replace(/<@!?\d+>/g, " ").replace(/’/g, "'").replace(new RegExp(`^\\W*(?:(?:hey|yo|ok|so|bro|wait)\\W+)?@?${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b[\\s,:]*`, "i"), "").replace(/\s+/g, " ").trim();
+export const bare = (text: string, name: string) =>
+  text.replace(/<@!?\d+>/g, " ").replace(/’/g, "'").replace(new RegExp(`^\\W*(?:(?:hey|yo|ok|so|bro|wait)\\W+)?@?${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b[\\s,:.!?]*`, "i"), "").replace(/\s+/g, " ").trim();
 
 const ASKS = new RegExp([
+  "^(?:best|good|meta)\\s+(?:build|items?|loadout|deck|team|comp|weapon|gun|class)\\s+(?:for|on|in|against|vs)\\b",
   "^(?:so\\s+|but\\s+|ok\\s+|and\\s+|wait\\s+)?(?:how|why|what|whats|what's|who|whos|who's|when(?=\\s+(?:is|are|do|does|did|was|were|will|should|can)\\b)|whens|where|wheres|which|is|are|does|do|did|can|could|should|would|will|am)\\b",
   "\\bhow\\s+(?:do|does|to|can|much|many|long|far|old|big)\\b", "\\b(?:what|which)\\s+(?:one|time|day)\\b", "\\b(?:should|am|can)\\s+i\\b", "\\bwhat\\s+(?:does|do|is|are|happens|if)\\b",
   "^if\\b.{4,120}\\b(?:what|whats|when|how|who|which|where)\\b", "\\bexplain\\b", "\\bback\\s+me\\s+up\\b", "\\bwho(?:'?s|\\s+is)\\s+right\\b", "\\bsettle\\s+(?:this|it|a)\\b", "\\bsplit\\s+\\$?\\d", "\\d\\s*(?:%|percent)\\s+(?:of\\s+\\$?\\d|tip\\b|off\\b)", "\\d\\s*[-+*/x]\\s*\\d", "\\bhelp\\s+me\\b", "\\b\\w+\\s+or\\s+\\w+(?:\\s\\w+){0,2}\\?"
@@ -39,10 +41,14 @@ export function jokeSetup(said: string, name: string): boolean {
 /** Shaped like one ("i used to be a banker but i lost interest"), which real stories are too: ask before treating it as a joke. */
 export function maybeJoke(said: string, name: string): boolean {
   const t = bare(said, name);
-  if (t.length > 220 || t.split(" ").length < 6 || (seriousMessage(t) && !/\b(?:fired|job)\b/i.test(t)) || /\b(?:cheated|died|dead|passed\s+away|hospital|divorc\w*|miss\s+(?:him|her|them)|broke\s+up)\b/i.test(t)) return false;
+  if (t.length > 220 || t.split(" ").length < 6 || (seriousMessage(t) && !/\b(?:fired|job)\b/i.test(t)) || /\b(?:cheated|died|dead|passed\s+away|hospital|divorc\w*|miss\s+(?:him|her|them)|broke\s+up|actually|serious(?:ly)?|no\s+joke|for\s+real)\b/i.test(t)) return false;
   return /\bi\s+used\s+to\b|\bi\s+(?:just\s+)?(?:got|was)\s+fired\s+from\s+(?:the|a|an|my\s+job\s+at)\b|\bi\s+told\s+my\s+\w+\s+(?:she|he|they|to)\b|\bi'?m\s+(?:reading|writing)\s+a\s+book\b|\bi'?m\s+on\s+a\s+\w+\s+diet\b|\bdid\s+(?:u|you)\s+hear\s+about\s+the\b|\bmy\s+(?:dog|cat|wife|husband|girlfriend|boyfriend|doctor|therapist)\s+(?:ate|said|told|left|asked|keeps?|is\s+(?:mad|upset))\b.{12,}|\bso\s+much\s+in\s+common\b|\bi(?:'?d|\s+would)\s+tell\s+(?:u|you)\s+an?\b|\bi\s+(?:quit|lost)\s+my\s+job\s+(?:at|as)\b|^why\s+did\s+the\b/i.test(t);
 }
-export const JOKE_CHECK = "Is this message a pun, or a joke with a punchline? Someone just telling what happened, complaining or asking a real question is not. Write only YES or NO.";
+/** Only a yes or no comes back, so examples can't be copied into a reply. Without them she takes a third of real stories for jokes. */
+export const JOKE_CHECK = "Is the message a pun or a joke, or is someone just telling what happened in their life? It's only a joke when a word in it has a double meaning or there's a punchline. Write only YES (joke) or NO (just life).\n" + [
+  "i used to be a banker but i lost interest -> YES", "i used to be a teacher but the pay was so bad i quit -> NO", "im on a seafood diet i see food and i eat it -> YES", "im on a keto diet and i feel like garbage -> NO",
+  "my cat is mad at me because i changed his food -> NO", "my wife said i should embrace my mistakes so i hugged her -> YES", "my dog ate my homework -> NO", "im reading a book about anti gravity its impossible to put down -> YES",
+  "im reading a book about stoicism and its helping -> NO", "i used to be good at chess now im awful -> NO"].join("\n");
 
 const VOICE = (name: string) => `You are ${name}, a sharp, dry-witted friend in a small Discord group.`;
 const LIMITS = " Pick a side when it's an opinion, politics included, and say it bluntly, but never insult a whole group of people. Never mention being an AI.";
@@ -52,7 +58,8 @@ export function answerPrompt(name: string, extra = ""): string {
     "\nIf it's about something recent, or a game, show or person you don't really know, write only: SAY: [[SEARCH: what to look up]]" +
     "\nOtherwise work it out first on one line starting with '#', step by step in about 40 words: what's asked, then each option or number checked against what people in the chat said (someone busy until a time can't make anything before it), then the result. Then a last line starting with 'SAY:' with only your message." + extra;
 }
-export function jokePrompt(name: string): string {
+export function jokePrompt(name: string, said = ""): string {
+  if (riddle(said)) return VOICE(name) + " The last message is a riddle or the setup of a joke. On one line starting with '#': the word in the punchline that means two things. Then a last line starting with 'SAY:' with only the punchline, lowercase, as short as it can be. If it turns out to be a real question, just answer it like a friend would.";
   return VOICE(name) + " The last message is a joke or a setup for one." +
     "\nFirst, on one line starting with '#': the word or idea with two meanings, and what both meanings are. Then a last line starting with 'SAY:' with only your message: show you got it, by groaning at it, rating it, or topping it with another play on the same theme. If it's a question, guess the punchline. Lowercase, one short line, no emoji, never explain the joke. If it turns out to be a real question or something that really happened, just answer that like a friend would.";
 }
@@ -85,7 +92,3 @@ export function afterThinking(raw: string): string {
   return raw.trim().startsWith("#") ? "" : raw.trim();
 }
 
-/** What someone said, out of the {"speaker","said"} form the chat is kept in. */
-export function saidIn(content: string): string {
-  try { const v = JSON.parse(content); return typeof v?.said === "string" ? v.said : content; } catch { return content; }
-}

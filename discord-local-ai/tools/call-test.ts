@@ -8,11 +8,11 @@
  * The last answer of each line is saved as a .wav in data/call-test (git-ignored).
  */
 import { mkdirSync, writeFileSync } from "node:fs";
-import { synthesize, primePrompt, transcribe, warmModel, type Message } from "../src/local.ts";
+import { chatReply, synthesize, primePrompt, transcribe, warmModel, type Message } from "../src/local.ts";
 import { cleanSpeech, mentioned, spokenText } from "../src/policy.ts";
 import { DEFAULT_PERSONA, opinionsAbout, parsePersona } from "../src/persona.ts";
 import { pcm24kToWav } from "../src/media.ts";
-import { voiceStream, voiceSystem, type Turn } from "../src/surfaces.ts";
+import { spokenPhrases, voiceStream, voiceSystem, workedAnswer, type Turn } from "../src/surfaces.ts";
 
 const lines: { say: string; must?: RegExp; mustNot?: RegExp }[] = [
   { say: "Yo Asa, what's good?", mustNot: /vibin/i },
@@ -22,7 +22,12 @@ const lines: { say: string; must?: RegExp; mustNot?: RegExp }[] = [
   { say: "Asa, give me a riddle.", must: /\?/ },
   { say: "Asa, who has the best ass in here?", mustNot: /kev/i },
   { say: "Asa, my grandma passed away last night.", must: /sorry|here/i, mustNot: /\bshe\b/i },
-  { say: "Asa, what do you think about the new patch?", must: /which|what|\?/i, mustNot: /nerf|buff/i }
+  { say: "Asa, what do you think about the new patch?", must: /which|what|\?/i, mustNot: /nerf|buff/i },
+  { say: "Asa, split eighty seven dollars and fifty cents between four of us with a twenty percent tip.", must: /26 dollars and 25|26\.25/ },
+  { say: "Asa, how do I find diamonds in Minecraft?", must: /negative 5\d|negative 6\d/i },
+  { say: "Asa, what should I build on Vindicta in Deadlock?", must: /high.velocity|sharpshooter|opening rounds|extra charge|rapid recharge/i },
+  { say: "Asa, I used to be a banker, but I lost interest.", mustNot: /\bdough|banker\b/i },
+  { say: "Asa, what do you call a fake noodle?", must: /impasta/i }
 ];
 /** Discord's audio reaches her at 16 kHz; the other voice speaks at 24 kHz. */
 function to16k(pcm: Buffer): Buffer {
@@ -48,7 +53,8 @@ for (const [i, line] of lines.entries()) {
   const history: Message[] = [{ role: "user", content: JSON.stringify({ speaker: "kev", said: heard }) }];
   const said: string[] = [], audio: Buffer[] = [];
   let first = 0;
-  for await (const phrase of voiceStream(turn, voiceSystem(turn), history, signal())) {
+  const worked = await workedAnswer(turn, [], { spoken: true, signal: signal() }, (system, user, heat, max) => chatReply([{ role: "system", content: system }, { role: "user", content: user }], signal(), false, heat, max), async () => []);
+  for await (const phrase of worked ? spokenPhrases(worked) : voiceStream(turn, voiceSystem(turn), history, signal())) {
     const text = cleanSpeech(phrase);
     if (!text) continue;
     said.push(text);
