@@ -51,6 +51,7 @@ Object.assign(process.env, {
   CHIME_RATE: "0", OVERHEARD_RATE: "0.5", UNTAGGED_RATE: "0", REACTION_RATE: "0", REACTION_JOIN_RATE: "0", TELEGRAM_BOT_TOKEN: "", WRAPPED_CHANNEL_ID: "", CHAT_TIMEOUT_MS: "600000",
   ...(arg("model") ? { OLLAMA_MODEL: arg("model") } : {})
 });
+process.env.QUIET_SECONDS = "0.2"; // saving what she heard waits for a quiet moment
 const model = process.env.OLLAMA_MODEL || "(default)";
 
 const ids = new Map<string, string>([["asa", ASA], ["Asa", ASA], ["Grok", GROK], ...PEOPLE.map((p, i) => [p, String(910000000000000000n + BigInt(i))] as [string, string])]);
@@ -90,10 +91,18 @@ globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestIni
   if (scripted !== undefined) return ollamaReply(scripted);
   const started = performance.now();
   thinking++;
-  const r = await realFetch(input, init).finally(() => { thinking--; lastThought = performance.now(); });
-  const data = (await r.clone().json().catch(() => ({}))) as { prompt_eval_count?: number; eval_count?: number; prompt_eval_duration?: number; eval_duration?: number; message?: { content?: string } };
+  const streams = body.includes('"stream":true'), done = () => { thinking--; lastThought = performance.now(); };
+  const r = await realFetch(input, init).catch(err => { done(); throw err; });
+  const copy = r.clone();
+  // A long answer starts going out before it's finished: hand it over as it comes, and count it at the end.
+  const record = async () => {
+  const whole = await copy.text().catch(() => "").finally(done), lines = whole.trim().split("\n");
+  const parsed = lines.map(l => { try { return JSON.parse(l); } catch { return {}; } });
+  const data = { ...parsed.at(-1), message: { content: parsed.map(x => x.message?.content || "").join("") } } as { prompt_eval_count?: number; eval_count?: number; prompt_eval_duration?: number; eval_duration?: number; message?: { content?: string } };
   const messages = (JSON.parse(body) as { messages: { content: string }[] }).messages;
   calls.push({ ...(process.argv.includes("--prompts") ? { prompt: messages, answer: data.message?.content } : {}), ms: performance.now() - started, promptChars: messages.reduce((n, m) => n + m.content.length, 0), ctxTokens: data.prompt_eval_count || 0, written: data.eval_count || 0, readMs: (data.prompt_eval_duration || 0) / 1e6, writeMs: (data.eval_duration || 0) / 1e6 });
+  };
+  if (streams) void record(); else await record();
   return r;
 }) as typeof fetch;
 

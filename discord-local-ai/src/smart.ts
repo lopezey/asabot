@@ -54,16 +54,18 @@ export const JOKE_CHECK = "Is the message a pun or a joke, or is someone just te
 
 const VOICE = (name: string) => `You are ${name}, a sharp, dry-witted friend in a small Discord group.`;
 const LIMITS = " Pick a side when it's an opinion, politics included, and say it bluntly, but never insult a whole group of people. Never mention being an AI.";
-/** Numbers, options or conditions: she gets those wrong without working them out first. The rest she answers straight, in a third of the time. */
+/** Numbers, times, riddles and a plain yes or no: she gets those wrong without working them out first. The rest, picks and opinions too, she answers straight, in a third of the time. */
 export function needsWorking(said: string): boolean {
-  return /\d|\b(?:two|three|four|five|six|seven|eight|nine|ten|twenty|fifty|hundred|half|double|twice|percent|dozen)\b|\b(?:or|if|than|which|either|right|wrong|settle|split|left|fair)\b|\bhow\s+(?:much|many|long|old|far|late|early)\b|\bwhen(?:'?s|\s+(?:is|are|do|does|did|should|can|will))\b|\bwhat\s+(?:time|day)\b/i.test(said);
+  // "ps5" and "gta 6" aren't sums.
+  const t = said.replace(/\b(?:ps|xbox|gta|cod|rtx|gtx|ryzen|iphone|windows|civ|fallout|persona|season|chapter|version|elden\s+ring|dark\s+souls|call\s+of\s+duty)[ -]?\d+[a-z]*\b|\bi[3579]\b|\b[45]0[5-9]0(?:\s*ti)?\b|\b4k\b/gi, " ");
+  return /\d|\b(?:two|three|four|five|six|seven|eight|nine|ten|twenty|fifty|hundred|half|double|twice|percent|dozen|than|settle|split|left|fair)\b|^\W*if\b|\byes\s+or\s+no\b|\b(?:a|an|its\s+own|real)\s+(?:\w+\s+)?country\b|\bwho(?:'?s|\s+is|\s+was)\s+(?:right|wrong)\b|\bam\s+i\s+(?:right|wrong)\b|\bhow\s+(?:much|many|long|old|far|late|early)\b|\bwhen(?:'?s|\s+(?:is|are|do|does|did|should|can|will))\b|\bwhat\s+(?:time|day)\b/i.test(t);
 }
 /** work: she works it out on a hidden line first. lookUp: she may ask for a web search. */
 export function answerPrompt(name: string, extra = "", work = true, lookUp = true): string {
   return VOICE(name) + " The last message is a real question or problem, so being right and useful comes first: give the actual answer, fix or pick, using what was said in the chat." + LIMITS +
-    " Say it like you'd say it out loud to a friend: lowercase, everyday words instead of textbook ones, and let it sound like you have an opinion on it. Every fact, name and number still has to be exactly right, so leave out what you're not sure of. One or two sentences for something simple, up to four when it needs explaining, no emoji. Only a list or steps they asked for may be longer. A message you write for them to send has no blanks to fill in. Asked what to eat, play, watch or do, name one or two specific things and nothing else. Lines in the chat by " + name + " are yours: stand by them unless you got something wrong." +
+    " Say it like you'd say it out loud to a friend: lowercase, everyday words instead of textbook ones, and let it sound like you have an opinion on it. Every fact, name and number still has to be exactly right, so leave out what you're not sure of. One or two sentences for something simple, up to four when it needs explaining, no emoji. Explain things like they've never heard of it and you're talking, not writing: only the two or three things that really matter, the rest left out. Only a list or steps they asked for may be longer. A message you write for them to send has no blanks to fill in. Asked what to eat, play, watch or do, name one or two specific things and nothing else. Lines in the chat by " + name + " are yours: stand by them unless you got something wrong." +
     (lookUp ? "\nIf it's about something recent, or a game, show or person you don't really know, write only: SAY: [[SEARCH: what to look up]]\nOtherwise " : "\nNow ") +
-    (!work ? "write only your message." : "work it out first on one line starting with '#', step by step in about 40 words: what's asked, then each option or number checked against what people in the chat said (someone busy until a time can't make anything before it), then the result. Then a last line starting with 'SAY:' with only your message.") + extra;
+    (!work ? "write only your message." : "work it out first on one line starting with '#', step by step, in as few words as it takes, 30 at most: what's asked, then each option or number checked against what people in the chat said (someone busy until a time can't make anything before it), then the result. Then a last line starting with 'SAY:' with only your message.") + extra;
 }
 export function jokePrompt(name: string, said = ""): string {
   if (riddle(said)) return VOICE(name) + " The last message is a riddle or the setup of a joke. On one line starting with '#': the word in the punchline that means two things. Then a last line starting with 'SAY:' with only the punchline, lowercase, as short as it can be. If it turns out to be a real question, just answer it like a friend would.";
@@ -77,7 +79,7 @@ export function jokePrompt(name: string, said = ""): string {
  */
 export function worthKnowing(chat: string, now = new Date()): string {
   return `\nToday is ${now.toISOString().slice(0, 10)}. What you remember is over a year old, so anything you remember as upcoming has most likely come out by now: never tell them to wait for it.` +
-    (/\btaiwan/i.test(chat) ? "\nAbout Taiwan: it has run itself since 1949, with its own elected government, army, money and passports. China claims it but has never governed it since then, and that claim is disputed, not a fact. Because of China's pressure, only about a dozen countries officially recognize it." : "");
+    (/\btaiwan/i.test(chat) ? "\nAbout Taiwan: it has run itself since 1949, with its own elected government, army, money and passports. China claims it but has never governed it since then, and that claim is disputed, not a fact. Because of China's pressure, only about a dozen countries officially recognize it. So it runs itself like a country, and whether it's called one is what's disputed: never say it's a part or a province of China, or that it simply isn't a country." : "");
 }
 
 const HER = "sister|sis|mom|mum|mama|mother|gf|girlfriend|wife|ex\\s*(?:gf|girlfriend|wife)|daughter|aunt|tia|grandma|abuela|niece|girl", HIM = "brother|dad|father|bf|boyfriend|husband|ex\\s*(?:bf|boyfriend|husband)|son|uncle|tio|grandpa|abuelo|nephew";
@@ -97,6 +99,12 @@ export function whoIsWho(lines: ChatLineLike[], speaker: string, said: string): 
     return `\nIt's ${l.speaker} who said "${l.text.replace(/\s+/g, " ").slice(0, 160)}", not ${speaker}. ${speaker} is only asking about it: ${is.join(", and ")}. Nothing happened to ${speaker}, so write about ${l.speaker} as someone else, never as "you".`;
   }
   return "";
+}
+
+/** "what should i say to her": what she suggested was sometimes a joke at someone having a bad day ("you're lucky it wasn't worse"). */
+export function wordsForSomeone(said: string): string {
+  return /\bwhat\s+(?:\w+\s+)?(?:should|do|can|could|to)\s+(?:(?:i|he|she|we|they|u|you)\s+)?(?:say|tell|text|write|reply|respond)\b/i.test(said)
+    ? "\nThe words you suggest are for someone who's having a hard time or is upset: make them warm and about how that person feels, never a joke at them or that it could've been worse." : "";
 }
 
 /** "what should i eat": any good pick will do, and at her usual setting for questions it was sushi every time. */
@@ -121,6 +129,12 @@ export function transcript(lines: ChatLineLike[], speaker: string, said: string,
   // On its own the message goes without their name: "Dizzy: what should i eat" got food for feeling dizzy.
   // Without the split she sometimes answered a question from earlier in the chat again.
   return (earlier.length ? `Earlier in the chat:\n${earlier.join("\n")}\n\nThe last message, the one to answer:\n${speaker}: ` : "a friend in the chat: ") + said.trim();
+}
+
+/** What of it is for them, while she's still writing: "" as long as she's working it out. */
+export function outLoud(soFar: string): string {
+  const at = soFar.lastIndexOf("SAY:");
+  return at >= 0 ? soFar.slice(at + 4).trimStart() : /^\s*#/.test(soFar) ? "" : soFar.trimStart();
 }
 
 /** Her message without the working out, or "" when she never got to it. */

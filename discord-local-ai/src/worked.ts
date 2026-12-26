@@ -3,9 +3,9 @@
  * code where there are any, and a hidden working-out line only when she needs one. Telegram gets the
  * whole answer at once; on a call she starts talking at the first phrase.
  */
-import { afterThinking, answerPrompt, bare, fixIt, JOKE_CHECK, jokePrompt, jokeSetup, maybeJoke, needsWorking, realQuestion, transcript, justPicking, pickNote, whoIsWho, worthKnowing, type ChatLineLike } from "./smart.ts";
+import { afterThinking, answerPrompt, bare, fixIt, JOKE_CHECK, jokePrompt, jokeSetup, maybeJoke, needsWorking, outLoud, realQuestion, transcript, justPicking, pickNote, whoIsWho, wordsForSomeone, worthKnowing, type ChatLineLike } from "./smart.ts";
 import { fromPage, gameTips, maybeGameTip, noTip, sayThis } from "./gametips.ts";
-import { likeTheGroup } from "./texting.ts";
+import { firstPart, likeTheGroup } from "./texting.ts";
 import { timesNote } from "./times.ts";
 import { comeback } from "./puns.ts";
 import { exactAnswer } from "./exact.ts";
@@ -17,7 +17,7 @@ import type { SearchResult } from "./media.ts";
 import type { Turn } from "./surfaces.ts";
 
 /** Runs her model once with these instructions. */
-export type AskOnce = (system: string, user: string, heat?: number, max?: number) => Promise<string>;
+export type AskOnce = (system: string, user: string, heat?: number, max?: number, onText?: (soFar: string) => void) => Promise<string>;
 /** The same, word by word as it's written. */
 export type AskLive = (system: string, user: string, heat?: number) => AsyncIterable<string>;
 type Search = (query: string) => Promise<SearchResult[]>;
@@ -44,7 +44,7 @@ async function prepare(t: Turn, lines: ChatLineLike[], o: Working, ask: AskOnce,
   const tips = results.length ? null : await gameTips(t.said, lines.slice(-4).map(l => l.text), t.recent, (system, user) => ask(system, user, 0, 30), o.signal);
   if (tips?.ready) return tips.ready;
   if (!tips?.facts && !results.length && maybeGameTip(t.said) && needsWebSearch(t.said)) results = await search(t.said);
-  const facts = (tips?.facts || "") + times + whoIsWho(lines, t.speaker, t.said) + pickNote(t.said);
+  const facts = (tips?.facts || "") + times + whoIsWho(lines, t.speaker, t.said) + pickNote(t.said) + wordsForSomeone(t.said);
   const aloud = o.spoken ? "\nWhat you say is spoken out loud in a call: one or two short sentences, no lists. Write numbers as digits." : "";
   return {
     chat, heat: tips?.page ? 0.2 : justPicking(t.said) ? 1 : 0.4, page: tips?.page,
@@ -68,11 +68,25 @@ export async function checkedTip(out: string, page: string, said: string, again:
 }
 
 /** The whole answer. "" when it's neither a question nor a joke, or nothing came of it: then she answers her usual way. */
-export async function workedAnswer(t: Turn, lines: ChatLineLike[], o: Working, ask: AskOnce, search: Search): Promise<string> {
+export async function workedAnswer(t: Turn, lines: ChatLineLike[], o: Working, ask: AskOnce, search: Search, early?: (part: string) => boolean): Promise<string> {
   const p = await prepare(t, lines, o, ask, search);
   if (!p || typeof p === "string") return p || "";
-  const think = async (found = "") => afterThinking(await ask(p.system(found), p.chat, p.heat).catch(() => ""));
+  // A longer answer can start going out while she's still writing the rest, unless it has to be checked first.
+  let first = "", sent = "";
+  const onText = !early || p.page || p.joke ? undefined : (soFar: string) => {
+    if (first) return;
+    const part = firstPart(outLoud(soFar), t.said);
+    if (!part) return;
+    first = part;
+    const text = likeTheGroup(part, t.said);
+    if (early(text)) sent = text;
+  };
+  const think = async (found = "") => afterThinking(await ask(p.system(found), p.chat, p.heat, undefined, onText).catch(() => ""));
   let out = await think();
+  if (sent) {
+    const rest = out.startsWith(first) ? likeTheGroup(out.slice(first.length).trim(), t.said) : "";
+    return sent + (rest && !hasSlur(rest) && !rest.includes("[[") ? "\n" + rest : "");
+  }
   const query = wantsSearch(out);
   if (query) out = process.env.WEB_SEARCH === "false" ? "" : await think(formatSearchContext(await search(query)) + LOOKED);
   out = out.replace(/\[\[\s*SEARCH\s*:[^\]]*\]\]/gi, "").trim();

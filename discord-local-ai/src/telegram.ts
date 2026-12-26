@@ -17,6 +17,8 @@ export interface TelegramIncoming {
   /** Download links for an attached voice note (Ogg Opus) or picture. They contain the bot token: never log or show them. */
   voiceUrl?: string;
   photoUrl?: string;
+  /** Sends something right away, ahead of the reply itself. */
+  say?: (text: string) => Promise<void>;
 }
 
 interface TgMessage {
@@ -137,7 +139,11 @@ export class TelegramBridge {
     try {
       const voiceUrl = att.voiceId ? await this.fileUrl(att.voiceId) : undefined;
       const photoUrl = att.photoId ? await this.fileUrl(att.photoId) : undefined;
-      const reply = await this.onMessage({ chatId: msg.chat.id, telegramUserId: from, discordUserId, text, voiceUrl, photoUrl });
+      const reply = await this.onMessage({ chatId: msg.chat.id, telegramUserId: from, discordUserId, text, voiceUrl, photoUrl,
+        say: async first => {
+          await this.call("sendMessage", { chat_id: msg.chat.id, text: first.slice(0, 4000) });
+          void this.call("sendChatAction", { chat_id: msg.chat.id, action: "typing" }).catch(() => {});
+        } });
       if (reply.image) {
         const form = new FormData();
         form.set("chat_id", String(msg.chat.id));

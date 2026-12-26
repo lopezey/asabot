@@ -408,7 +408,7 @@ export function sanitizeStyleSample(text: string, botName = "Asa"): string {
 export const store = new MemoryStore();
 
 let extracting = false;
-export async function maybeExtractMemoryFact(speaker: string, text: string, from: { userId?: string; dm?: boolean } = {}): Promise<void> {
+export async function maybeExtractMemoryFact(speaker: string, text: string, from: { userId?: string; dm?: boolean } = {}, stop?: AbortSignal): Promise<void> {
   const clean = sanitizeLine(text);
   if (clean.length < 22 || extracting) return;
   if (!/\b(?:i|i'm|im|my|mine|we|our|favorite|fav|main|play|work|live|hate|love|allergic|prefer|birthday|called)\b/i.test(clean)) return;
@@ -436,7 +436,7 @@ export async function maybeExtractMemoryFact(speaker: string, text: string, from
         keep_alive: keepAlive,
         options: { temperature: 0.1, num_predict: 60, num_ctx: numCtx }
       }),
-      signal: AbortSignal.timeout(12000)
+      signal: stop ? AbortSignal.any([stop, AbortSignal.timeout(30000)]) : AbortSignal.timeout(12000)
     });
     if (!r.ok) return;
     const data = (await r.json()) as { message?: { content?: string } };

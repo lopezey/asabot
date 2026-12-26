@@ -9,6 +9,7 @@ import prism from "prism-media";
 import { Readable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { inTurn } from "./net.ts";
+import { QuietTime } from "./quiet.ts";
 import { createServer } from "node:net";
 import { createHash } from "node:crypto";
 import { downsample, upsample, rms } from "./audio.ts";
@@ -30,9 +31,9 @@ import { hasSlur, insteadOfSlur } from "./slurs.ts";
 import { comeback as punComeback } from "./puns.ts";
 import { tidyWeird, tidyFun, noFun, madeUpMessage } from "./tidy.ts";
 import { passOn, passedOn, askWhat, notFromHere, meansHerself, readAsHerself, asMyself, SHE } from "./passon.ts";
-import { realQuestion, jokeSetup, answerPrompt, jokePrompt, transcript, afterThinking, worthKnowing, whoIsWho, justPicking, pickNote, needsWorking, fixIt } from "./smart.ts";
+import { realQuestion, jokeSetup, answerPrompt, jokePrompt, transcript, afterThinking, worthKnowing, whoIsWho, justPicking, pickNote, wordsForSomeone, outLoud, needsWorking, fixIt } from "./smart.ts";
 import { gameTips, maybeGameTip, noTip, sayThis } from "./gametips.ts";
-import { likeTheGroup } from "./texting.ts";
+import { firstPart, likeTheGroup } from "./texting.ts";
 import { timesNote } from "./times.ts";
 import { persona, opinionsPrompt, favoriteAsked, readsFromFile } from "./persona.ts";
 import { profiles, profileBuildPrompt, parseProfileAnswer, sanitizeNotes, groundedNotes, tellingMessages, wordsTheyReturnTo, TOPIC_PROMPT, parseTopics, signatureSayings, profilesPromptSection, pickCallback, dueForRefresh } from "./profiles.ts";
@@ -280,7 +281,7 @@ class Call {
             if(!isTestRun){
               if(!corpus.isOptedOut(job.id))store.observeUtterance(text,"voice",name);
               store.checkExplicitRemember(job.name,text,{userId:job.id});
-              void maybeExtractMemoryFact(job.name,text,{userId:job.id});
+              saveLater(job.name,text,{userId:job.id});
             }
           }
         }catch(err){if(this.ready){this.issue="Transcription failed";console.error(this.issue,(err as Error).message)}}
@@ -637,6 +638,16 @@ function rememberOwn(text:string){
 }
 const describedImages=new Set<string>();
 let chatChain=Promise.resolve(), chatPending=0;
+/** What can wait until nobody needs her: saving facts, and reading her instructions again before Ollama drops them. */
+const quiet=new QuietTime(()=>chatPending>0||!!current||joining,(Number(process.env.QUIET_SECONDS)||15)*1000);
+const primeHer=(stop?:AbortSignal)=>primePrompt(textSystemPrompt(name,false,"",""),stop).then(()=>primePrompt(answerPrompt(name),stop));
+let primedAt=0;
+function saveLater(speaker:string,said:string,from:{userId:string;dm?:boolean}){
+  if(isTestRun)return;
+  quiet.add(signal=>maybeExtractMemoryFact(speaker,said,from,signal));
+  // Ollama keeps about ten prompts. After a long stretch of banter, her instructions for real questions are gone.
+  if(!bridge&&Date.now()-primedAt>300_000){primedAt=Date.now();quiet.add(primeHer);}
+}
 // ---- Chiming in: sometimes joining a conversation nobody asked her into ----
 const botSpoke=new Map<string,number>(), humanTimes=new Map<string,number[]>(), chimePending=new Set<string>();
 const CHIME_NOTE="\nNobody asked you anything this time: you're jumping into the chat on your own, like a friend who's been reading along. "+
@@ -934,6 +945,7 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
   if(!chimeIn&&"sendTyping" in channel)void channel.sendTyping().catch(()=>{});
   const typing=!chimeIn&&"sendTyping" in channel?setInterval(()=>void channel.sendTyping().catch(()=>{}),7000):undefined;
   chatPending++;
+  quiet.interrupt();
   const stop=batch?.stop.signal;
   const within=(ms:number)=>stop?AbortSignal.any([AbortSignal.timeout(ms),stop]):AbortSignal.timeout(ms);
   const job=chatChain.then(async()=>{
@@ -1165,16 +1177,69 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       const chatText=smart?transcript(conversation,asked.speaker,asked.said,name,bareReplying?undefined:replyingTo):"";
       const tips=smart==="question"&&!searchResults.length?await gameTips(asked.said,conversation.slice(-4).map(l=>l.text).filter(t=>t!==asked.said),recentOwn,(system,user)=>chatReply([{role:"system",content:system},{role:"user",content:user}],within(chatTimeoutMs),false,0,30)):null;
       if(!tips?.ready&&!tips?.facts&&smart&&wikiFirst&&lookItUp&&!isTestRun&&needsWebSearch(said))searchResults=await webSearch(said);
-      const checkedFacts=(tips?.facts||"")+times, whose=smart?whoIsWho(conversation,asked.speaker,asked.said)+pickNote(asked.said):"";
-      const askSmart=(found="")=>chatReply([{role:"system",content:smart==="joke"?jokePrompt(name,asked.said):answerPrompt(name,(isTestRun?"":store.memoryPromptSection(name,{userId:msg.author.id,speaker,dm:!msg.inGuild(),said:asked.said,people:chatNames}))+worthKnowing(chatText)+checkedFacts+whose+formatSearchContext(searchResults)+found,!checkedFacts&&needsWorking(asked.said),!checkedFacts&&!found&&!fixIt(asked.said,name))},
-        {role:"user",content:chatText}],within(chatTimeoutMs),false,smart==="joke"?undefined:tips?.page?0.2:justPicking(asked.said)?1:0.4);
+      const checkedFacts=(tips?.facts||"")+times, whose=smart?whoIsWho(conversation,asked.speaker,asked.said)+pickNote(asked.said)+wordsForSomeone(asked.said):"";
+      const askSmart=(found="",onText?:(soFar:string)=>void)=>chatReply([{role:"system",content:smart==="joke"?jokePrompt(name,asked.said):answerPrompt(name,(isTestRun?"":store.memoryPromptSection(name,{userId:msg.author.id,speaker,dm:!msg.inGuild(),said:asked.said,people:chatNames}))+worthKnowing(chatText)+checkedFacts+whose+formatSearchContext(searchResults)+found,!checkedFacts&&needsWorking(asked.said),!checkedFacts&&!found&&!fixIt(asked.said,name))},
+        {role:"user",content:chatText}],within(chatTimeoutMs),false,smart==="joke"?undefined:tips?.page?0.2:justPicking(asked.said)?1:0.4,undefined,onText);
       const task=!banter&&!chimeIn&&!naming&&!about&&!weirdMessage(said)&&!asksAdvice(said)&&!casualTurn(said,"ok");
       const heat=asksAboutChat(said)?0:task?0.3:undefined;
       // Asked about a friend she has nothing on: no point asking the model to admit it.
       const nothingOn=about&&!about.said.length&&!about.notes.length;
+      const earlierLines=ownEarlier.flatMap(c=>c.split("\n"));
+      const contextLines=others.map(l=>l.text);
+      // Weird messages get the group's own lines on purpose, so there only her earlier replies count.
+      // What someone said is also the right answer when they ask about it, or a reason to pick them.
+      const shownLines=asksAboutChat(said)?[]:weirdMessage(said)||naming||about?earlierLines:[...earlierLines,...examples.lines,...contextLines];
+      // What she was told, without the parts that quote people: those she may repeat.
+      const told=textSystemPrompt(name,allowVisual,said,"")+CONVERSATION_NOTE+CHIME_NOTE;
+      const recites=(text:string)=>recitesInstructions(text,told);
+      const repeats=(text:string)=>allLinesCopied(text,shownLines)||reusedWords(text,overused,said).length>0||emptyComeback(text)||dodgesRequest(text,said)||tagsPeople(text,said)||strayScript(text,said)||hasSlur(text)||recites(text)||cannedOrEcho(text,said)||saysOwnName(text,name)||readsFromFile(text,opinions)||((banter||weirdMessage(said)||chimeIn)&&!seriousMessage(said)&&!asksHerTaste(said)&&soundsRepeated(text,recentOwn,olderOwn)); // facts, sympathy and her favorites may repeat
+      // A longer answer starts going out while she's still writing the rest: on a server without a
+      // graphics card the last sentence can be ten seconds behind the first.
+      const heardSoFar=[...conversation.map(l=>l.text),said,replyingTo?.said].join(" ");
+      const tidyPart=(text:string)=>withoutTheLost(stripLeadingAddress(likeTheGroup(dropCanned(cleanChatReply(text)),said),[...chatNames,name]),said);
+      const canStart=!chimeIn&&!fromBot&&!vague&&!notes&&!naming&&!about&&!fun&&!herself&&!batch?.overheard&&!allowVisual&&!visionImg&&!opinions.length&&!asksHerTaste(said)&&!asksAboutChat(said)&&
+        !wantsVoiceNoteReply(said,incomingVoiceNote)&&(smart?smart==="question"&&!tips?.page:task);
+      const remember=(content:string)=>{
+        if(!chatThreads.has(msg.channelId)&&chatThreads.size>=32){
+          const oldest=chatThreads.keys().next().value;
+          if(oldest)chatThreads.delete(oldest);
+        }
+        chatThreads.set(msg.channelId,{updated:Date.now(),telegram:shared?.telegram,
+          messages:[...(shared?.messages||[]),storedTurn,{role:"assistant" as const,content}].slice(-16)});
+      };
+      let firstRaw="", firstSent="", going:Promise<void>|undefined;
+      const sendFirst=async(part:string)=>{
+        const text=tidyPart(part);
+        if(!text||repeats(text)||/\p{Extended_Pictographic}/u.test(text)||guessesGender(text,heardSoFar))return;
+        await settle(batch);
+        if(stop?.aborted)return;
+        learn();
+        if(batch)batch.sent=true;
+        firstSent=text;
+        await channel.send({content:text,allowedMentions:{parse:[]}});
+        botSpoke.set(channel.id,Date.now());
+        if("sendTyping" in channel)void channel.sendTyping().catch(()=>{});
+      };
+      const onText=!canStart?undefined:(soFar:string)=>{
+        if(firstRaw)return;
+        const part=firstPart(outLoud(soFar),asked.said);
+        if(part){firstRaw=part;going=sendFirst(part);going.catch(()=>{});}
+      };
       let rawReply=nothingOn?(about.name===speaker?knowsNothingOfYou(recentOwn):noClue(about.name,recentOwn)):vague?vague:
-        exact||tips?.ready||(smart==="joke"&&punComeback(asked.said,recentOwn)||(smart?afterThinking(await askSmart()):""));
-      if(!rawReply&&!vague&&!nothingOn)rawReply=await chatReply(prompt(replySys),within(chatTimeoutMs),false,heat);
+        exact||tips?.ready||(smart==="joke"&&punComeback(asked.said,recentOwn)||(smart?afterThinking(await askSmart("",onText)):""));
+      if(!rawReply&&!vague&&!nothingOn)rawReply=await chatReply(prompt(replySys),within(chatTimeoutMs),false,heat,undefined,onText);
+      await going;
+      if(firstSent){
+        const whole=outLoud(rawReply), at=whole.indexOf(firstRaw);
+        let rest=at<0?"":tidyPart(whole.slice(at+firstRaw.length));
+        if(hasSlur(rest)||recites(rest)||/\[\[/.test(rest))rest="";
+        const out=firstSent+(rest?"\n"+rest:"");
+        rememberOwn(out);
+        remember(out);
+        if(rest){await channel.send({content:rest,allowedMentions:{parse:[]}});botSpoke.set(channel.id,Date.now());}
+        saveLater(speaker,said,{userId:msg.author.id,dm:!msg.inGuild()});
+        return;
+      }
       // Whatever isn't on the wiki page came from memory, where her model is often wrong.
       if(tips?.page&&rawReply&&!/\[\[/.test(rawReply))rawReply=await checkedTip(rawReply,tips.page,asked.said,()=>chatReply([{role:"system",content:sayThis(tips.page!,asked.said)},{role:"user",content:asked.said}],within(chatTimeoutMs),false,0.2))||noTip(recentOwn);
       const searchReq=rawReply.match(/^\s*\[\[\s*SEARCH\s*:\s*([^\]]+?)\s*\]\]\s*$/i);
@@ -1209,20 +1274,12 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       // The model sometimes sends back a line it was shown: its own earlier reply, a style example,
       // or someone's message from the channel context ("yo mb pimp"), or leans on the same word again.
       // Ask once more for something new; if that's a copy too, say nothing rather than parrot.
-      const earlierLines=ownEarlier.flatMap(c=>c.split("\n"));
-      const contextLines=others.map(l=>l.text);
-      // Weird messages get the group's own lines on purpose, so there only her earlier replies count.
-      // What someone said is also the right answer when they ask about it, or a reason to pick them.
-      const shownLines=asksAboutChat(said)?[]:weirdMessage(said)||naming||about?earlierLines:[...earlierLines,...examples.lines,...contextLines];
-      // What she was told, without the parts that quote people: those she may repeat.
-      const told=textSystemPrompt(name,allowVisual,said,"")+CONVERSATION_NOTE+CHIME_NOTE;
-      const recites=(text:string)=>recitesInstructions(text,told);
-      const repeats=(text:string)=>allLinesCopied(text,shownLines)||reusedWords(text,overused,said).length>0||emptyComeback(text)||dodgesRequest(text,said)||tagsPeople(text,said)||strayScript(text,said)||hasSlur(text)||recites(text)||cannedOrEcho(text,said)||saysOwnName(text,name)||readsFromFile(text,opinions)||((banter||weirdMessage(said)||chimeIn)&&!seriousMessage(said)&&!asksHerTaste(said)&&soundsRepeated(text,recentOwn,olderOwn)); // facts, sympathy and her favorites may repeat
       // Compare only casual drafts. Never shorten or replace a substantive answer for style.
       const compare=group && !allowVisual && !visionImg && !searchResults.length && !catchupContext &&
         banter && casualTurn(said,out) ? group : undefined;
       const repeated=!vague&&repeats(out);
-      const rerank=compare && (preferences.count>0 || (compare.ready && compare.score(out)<compare.cutoff));
+      // Rephrasing every draft cost a second or three, and what came back was no better about half the time.
+      const rerank=compare && compare.ready && (seriousMessage(said)||compare.score(out)<compare.cutoff);
       if(repeated||rerank){
         const avoid=reusedWords(out,overused,said);
         const feedback=repeated?"Write a fresh reply without copying previous messages."+(avoid.length?" Avoid these words this time. "+avoid.join(", "):""):
@@ -1304,13 +1361,15 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
         return;
       }
 
+      // Still time to take it back: "wait not you asa" can come while she's typing.
+      if(!embedded){
+        const pause=typingDelayMs(splitIntoBursts(out)[0]||out,Date.now()-msg.createdTimestamp);
+        if(pause>0)await delay(pause,undefined,{signal:stop}).catch(()=>{});
+        if(stop?.aborted)return;
+      }
       if(batch)batch.sent=true;
       rememberOwn(out);
 
-      if(!chatThreads.has(msg.channelId)&&chatThreads.size>=32){
-        const oldest=chatThreads.keys().next().value;
-        if(oldest)chatThreads.delete(oldest);
-      }
       const files:AttachmentBuilder[]=[];
       let sentPicture=false;
       if(embedded){
@@ -1322,11 +1381,7 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
         });
         if(png){files.push(new AttachmentBuilder(png,{name:"asa-imagine.png"}));sentPicture=true;}
       }
-      chatThreads.set(msg.channelId,{
-        updated:Date.now(),
-        telegram:shared?.telegram,
-        messages:[...(shared?.messages||[]),storedTurn,{role:"assistant" as const,content:sentPicture?`[sent a picture: ${embedded!.scene}]`:out}].slice(-16)
-      });
+      remember(sentPicture?`[sent a picture: ${embedded!.scene}]`:out);
       if(wantsVoiceNoteReply(said,incomingVoiceNote)){
         const spoken=cleanSpeech(out).slice(0,460);
         if(spoken){
@@ -1352,7 +1407,7 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       }
 
       if(!isTestRun&&!fromBot&&msg.inGuild()&&!opinions.length&&favoriteAsked(said))persona.decide(said,out);
-      if(!isTestRun&&!fromBot)void maybeExtractMemoryFact(speaker,said,{userId:msg.author.id,dm:!msg.inGuild()});
+      if(!fromBot)saveLater(speaker,said,{userId:msg.author.id,dm:!msg.inGuild()});
     }catch(err){
       if(stop?.aborted&&!batch?.sent)return;
       if(batch)batch.sent=true;
@@ -1789,7 +1844,7 @@ function startButler(guild:Guild){
 }
 
 /** One go at her model, for the short questions code asks it. */
-const askOnce=(signal:AbortSignal):AskOnce=>(system,user,heat,max)=>chatReply([{role:"system",content:system},{role:"user",content:user}],signal,false,heat,max);
+const askOnce=(signal:AbortSignal):AskOnce=>(system,user,heat,max,onText)=>chatReply([{role:"system",content:system},{role:"user",content:user}],signal,false,heat,max,onText);
 const askLive=(signal:AbortSignal):AskLive=>(system,user,heat)=>stream([{role:"system",content:system},{role:"user",content:user}],signal,heat,200);
 /** Who said what, out of a kept thread. One turn can hold several people's lines. */
 const saidLines=(thread:{role:string;content:string}[],speaker:string)=>thread.flatMap(l=>l.role==="assistant"?[{speaker:name,text:l.content,own:true}]:
@@ -1860,6 +1915,14 @@ async function telegramReply(m:TelegramIncoming):Promise<TelegramReply>{
     const style=(group?(group.prompt()||store.stylePromptSection("text",false)):"")+store.emojiPromptHint();
     const turn:Turn={name,speaker,said,recent:recentOwn,older:olderOwn,opinions:persona.about(said),afterHers:thread.at(-1)?.role==="assistant",chat,notes};
     const sys=telegramSystem(turn,store.memoryPromptSection(name,{userId:m.discordUserId,speaker,dm:true,said,people:[speaker]})+await knownPeopleSection([m.discordUserId],m.discordUserId,false,said)+examples.section+formatSearchContext(searchResults)+serverInfo,style);
+    // The first sentence of a longer answer, sent while she writes the rest.
+    let started="", sending:Promise<void>|undefined;
+    const early=(part:string)=>{
+      const text=cleanChatReply(part);
+      if(!m.say||!text||hasSlur(text)||recentOwn.includes(text))return false;
+      started=text;sending=m.say(text);sending.catch(()=>{});
+      return true;
+    };
     // Runs her model once, looking something up first if she asks to.
     const ask=async(system:string,heat?:number)=>{
       let raw=await chatReply([{role:"system",content:system},...thread,liveTurn],AbortSignal.timeout(chatTimeoutMs),false,heat);
@@ -1871,13 +1934,18 @@ async function telegramReply(m:TelegramIncoming):Promise<TelegramReply>{
     };
     // An answer worked out first, like on Discord; her usual way when that comes to nothing.
     const worked=serverInfo||photo?"":cleanChatReply(await workedAnswer(turn,saidLines(thread,speaker),{results:searchResults,
-      memory:store.memoryPromptSection(name,{userId:m.discordUserId,speaker,dm:true,said,people:[speaker]})},askOnce(AbortSignal.timeout(chatTimeoutMs)),q=>webSearch(q)).catch(()=>"")).trim();
+      memory:store.memoryPromptSection(name,{userId:m.discordUserId,speaker,dm:true,said,people:[speaker]})},askOnce(AbortSignal.timeout(chatTimeoutMs)),q=>webSearch(q),early).catch(()=>"")).trim();
+    await sending?.catch(()=>{started=""});
     let out=(worked&&!hasSlur(worked)?worked:"")||(await telegramAnswer(turn,sys,ask))||"lol";
+    if(started&&!worked)out=started;
     if(hasSlur(out))out=insteadOfSlur();
     rememberOwn(out);
     chatThreads.set(key,{updated:Date.now(),telegram:true,messages:[...thread,userTurn,{role:"assistant" as const,content:out}].slice(-16)});
-    void maybeExtractMemoryFact(speaker,said,{userId:m.discordUserId,dm:true});
-    return {text:out};
+    saveLater(speaker,said,{userId:m.discordUserId,dm:true});
+    // What's already there doesn't go out twice.
+    if(!started)return {text:out};
+    const rest=out.startsWith(started)?out.slice(started.length):out.includes("\n")?out.slice(out.indexOf("\n")):"";
+    return {text:rest.trim()||undefined};
   });
   chatChain=inTurn(run);
   return run;
@@ -2040,7 +2108,7 @@ async function registerCommands(guild:import("discord.js").Guild){
 }
 client.once(Events.ClientReady,c=>{
   // Her rules take about 10 seconds to read on a server without a graphics card: do it before anyone asks.
-  if(!bridge&&!isTestRun)void primePrompt(textSystemPrompt(name,false,"","")).then(()=>primePrompt(answerPrompt(name))).catch(()=>console.warn("Could not read her instructions ahead of time."));
+  if(!bridge&&!isTestRun)void primeHer().catch(()=>console.warn("Could not read her instructions ahead of time."));
   const guild=c.guilds.cache.get(guildId);
   if(guild) return void registerCommands(guild);
   console.log("Waiting for the bot to be added to the configured server. Use this Discord link:");

@@ -48,10 +48,10 @@ export async function warmModel(){
   await r.json();
 }
 /** Has Ollama read instructions ahead of time, so the first reply that uses them doesn't wait for it. */
-export async function primePrompt(system:string){
+export async function primePrompt(system:string, stop?:AbortSignal){
   const r=await checked(ollama+"/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({model,messages:[{role:"system",content:system}],stream:false,think:false,keep_alive:keepAlive,options:{num_predict:1,num_ctx:numCtx}}),
-    signal:AbortSignal.timeout(120000)});
+    signal:stop?AbortSignal.any([stop,AbortSignal.timeout(120000)]):AbortSignal.timeout(120000)});
   await r.json();
 }
 export async function transcribe(pcm:Buffer, signal:AbortSignal):Promise<string>{
@@ -66,6 +66,9 @@ export async function synthesize(text:string, voice:string, signal:AbortSignal):
 /** What her model writes, piece by piece as it comes. */
 export async function* stream(messages:Message[], signal:AbortSignal, temperature=0.65, maxTokens=72):AsyncGenerator<string>{
   const r=await checked(ollama+"/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model,messages,stream:true,think:false,keep_alive:keepAlive,options:{temperature,top_p:0.9,repeat_penalty:1.1,num_predict:maxTokens,num_ctx:numCtx}}),signal:AbortSignal.any([signal,AbortSignal.timeout(90000)])});
+  yield* pieces(r);
+}
+async function* pieces(r:Response):AsyncGenerator<string>{
   if (!r.body) throw Error("No Ollama response stream");
   let buffer="";
   const reader=r.body.getReader(), decoder=new TextDecoder();
@@ -103,10 +106,11 @@ export async function* generate(messages:Message[], signal:AbortSignal):AsyncGen
 // search can take well over a minute, so give text replies more time than voice.
 export const chatTimeoutMs=Number(process.env.CHAT_TIMEOUT_MS)||180_000;
 
-export async function chatReply(messages:Message[], signal:AbortSignal, training = false, temperature = 0.68, maxTokens = REPLY_TOKENS):Promise<string>{
+/** onText: gets everything written so far, each time there's more. */
+export async function chatReply(messages:Message[], signal:AbortSignal, training = false, temperature = 0.68, maxTokens = REPLY_TOKENS, onText?:(soFar:string)=>void):Promise<string>{
   const hasImages=messages.some(m=>m.images&&m.images.length>0);
   const targetModel=hasImages?visionModel:model;
-  const payload=(m:string)=>JSON.stringify({model:m,messages,stream:false,
+  const payload=(m:string)=>JSON.stringify({model:m,messages,stream:!!onText,
     ...(m.startsWith("qwen3")?{think:false}:{}),
     keep_alive:m===model?keepAlive:visionKeepAlive,
     options:training
@@ -120,6 +124,11 @@ export async function chatReply(messages:Message[], signal:AbortSignal, training
       body:payload(model),signal:AbortSignal.any([signal,AbortSignal.timeout(chatTimeoutMs)])});
   }
   if(!r.ok)throw Error("Local service HTTP "+r.status+" at "+ollama+"/api/chat");
+  if(onText){
+    let soFar="";
+    for await(const piece of pieces(r)){soFar+=piece;onText(soFar);}
+    return soFar.trim();
+  }
   const data=await r.json() as {message?:{content?:string};error?:string};
   if(data.error)throw Error("Ollama generation error");
   return (data.message?.content||"").trim();

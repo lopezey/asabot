@@ -16,6 +16,23 @@ const STARTS = /(^|[.!?]\s+)(It|The|No|Yes|Yeah|Nah|You|They|We|He|She|A|An|That
 /** Something they'll use somewhere else: a message to a boss, an essay, code. Those stay as written. */
 export const WRITTEN_FOR = /\b(?:email|e-mail|letter|essay|paragraph|resume|cover\s+letter|caption|formal(?:ly)?|professional(?:ly)?|proofread|rewrite|translate|code|script|command)\b|\b(?:write|draft)\s+(?:me\s+|us\s+)?(?:an?|the|my|some)\b/i;
 
+/**
+ * The first sentence of a longer answer, once the next one has started: it can go out while she's
+ * still writing the rest. null while there's nothing to send yet, or when it belongs in one piece.
+ */
+export function firstPart(soFar: string, said = ""): string | null {
+  const text = soFar.trimStart();
+  if (WRITTEN_FOR.test(said) || /```|\[\[|https?:|^\s*(?:[-*•#]|\d+[.)])\s|^\W*S(?:A|$)/m.test(text)) return null;
+  for (const m of text.matchAll(/[.!?]+["”’)]?\s+(?=\S)|\n+(?=\S)/g)) {
+    const part = text.slice(0, m.index + m[0].trimEnd().length);
+    if (part.length < 40 || /\b(?:e\.g|i\.e|etc|vs|mr|mrs|ms|dr|st|jr|no)\.$/i.test(part) || /:$/.test(part)) continue;
+    // Not in the middle of a quote or an aside.
+    if ((part.match(/["“”]/g) || []).length % 2 || (part.match(/\(/g) || []).length !== (part.match(/\)/g) || []).length) continue;
+    return part;
+  }
+  return null;
+}
+
 /** The same answer, typed the way the group types. Lists, code and quotes keep their form. */
 export function likeTheGroup(text: string, said = ""): string {
   if (WRITTEN_FOR.test(said) || /```|https?:\/\//.test(text)) return text;
