@@ -15,7 +15,7 @@ import { createHash } from "node:crypto";
 import { downsample, upsample, rms } from "./audio.ts";
 import { health, transcribe, synthesize, generate, stream, chatReply, warmModel, unloadModel, primePrompt, describeImage, pictureTimeoutMs, chatTimeoutMs, promptBudget, model as activeModel, setActiveModel, listInstalledModels, type Message } from "./local.ts";
 import { shouldReply, cleanSpeech, cleanChatReply, stripBotMention, silenceMs, settleMs,
-  addressedToBot, answersUntagged, notForHer, swapsPart, followsUpBot, otherTags, pickOpenQuestion, stripLeadingAddress, asksToNameSomeone, turnNote, funAboutSomeone, funNote, hasOwnAngle, asksAdvice, canPlayAlong, weirdMood, weirdMessage, weirdComeback, readyComeback, casualAngle, soundsRepeated, seriousMessage, asksHerTaste, asksAboutChat, emptyComeback, disagreesWithHer, peopleFacts, inventedReason, isOnlyName, guessesGender, friendMentioned, asksAboutFriend, friendFacts, noClue, knowsNothingOfYou, cannedOrEcho, reactsToHerPrompt, talksToHerPrompt, worthJoiningPrompt, openToAll, groupQuestion, plainlyToHer, pureReaction, emojiBack, toldToHush, hushedLine, mentioned, recitesInstructions, dodgesRequest, tagsPeople, opinionOnNew, dropCanned, saysOwnName, withoutTheLost, FIRST_PERSON_PROMPT, dropAskerName, fixThey, strayScript, THEY_PROMPT, keepName, nameOnly, moreComing, type PersonFacts, joinReactionChance, parseReactionChoice, botMayReply, splitIntoBursts, typingDelayMs, shouldChimeIn, isSkip,
+  addressedToBot, answersUntagged, notForHer, swapsPart, followsUpBot, otherTags, friendAnswersFirst, pickOpenQuestion, stripLeadingAddress, asksToNameSomeone, turnNote, funAboutSomeone, funNote, hasOwnAngle, asksAdvice, canPlayAlong, weirdMood, weirdMessage, weirdComeback, readyComeback, casualAngle, soundsRepeated, seriousMessage, asksHerTaste, asksAboutChat, emptyComeback, disagreesWithHer, peopleFacts, inventedReason, isOnlyName, guessesGender, friendMentioned, asksAboutFriend, friendFacts, noClue, knowsNothingOfYou, cannedOrEcho, reactsToHerPrompt, talksToHerPrompt, worthJoiningPrompt, openToAll, groupQuestion, plainlyToHer, pureReaction, emojiBack, toldToHush, hushedLine, mentioned, recitesInstructions, dodgesRequest, tagsPeople, opinionOnNew, dropCanned, saysOwnName, withoutTheLost, FIRST_PERSON_PROMPT, dropAskerName, fixThey, strayScript, THEY_PROMPT, keepName, nameOnly, moreComing, type PersonFacts, joinReactionChance, parseReactionChoice, botMayReply, splitIntoBursts, typingDelayMs, shouldChimeIn, isSkip,
   spokenText, systemPrompt, textSystemPrompt, silverContext, helpText, type Mode, type Utterance } from "./policy.ts";
 import { audioReady, watchConnection } from "./connection.ts";
 import { AmphionCall } from "./amphion/call.ts";
@@ -841,7 +841,7 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       const audience=!named&&planner.answersWhen(msg.content||"",msg.author.id,msg.channelId)?"her":named||!hushed(msg.channelId)?await audienceOf(msg,named):"others";
       addressed=audience==="her";
       const quiet=hushed(msg.channelId);
-      if(audience==="about"&&!quiet&&!waited&&Date.now()-(overheardAt.get(msg.channelId)||0)>180_000&&Math.random()<Number(process.env.OVERHEARD_RATE??"0.15")){
+      if(audience==="about"&&!quiet&&!waited&&!otherTags(msg.content||"",botId).length&&Date.now()-(overheardAt.get(msg.channelId)||0)>180_000&&Math.random()<Number(process.env.OVERHEARD_RATE??"0.15")){
         overheardAt.set(msg.channelId,Date.now());
         learnFrom(msg);
         return collect(msg,true);
@@ -872,8 +872,9 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
     }
     // "can you call asa the n word @Grok": they're asking someone else about her. Let them answer
     // (she answers that, if it's a bot talking about her); she only steps in if they don't.
+    // "asa what does @tito play" is hers, and gets its answer right away.
     const others=otherTags(msg.content||"",botId);
-    if(addressed&&!chimeIn&&!waited&&!tagged&&!repliedToBot&&others.length){
+    if(addressed&&!chimeIn&&!waited&&!tagged&&!repliedToBot&&others.length&&friendAnswersFirst(msg.content||"",name)){
       setTimeout(()=>void(async()=>{
         const after=await msg.channel.messages.fetch({limit:10,after:msg.id}).catch(()=>null);
         if([...after?.values()||[]].some(m=>others.includes(m.author.id)))return;

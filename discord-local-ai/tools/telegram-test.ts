@@ -35,17 +35,19 @@ const TALK: [string, RegExp?, RegExp?][] = [
   ["how are u today", undefined, /^#|SAY:/],
   ["i have the high ground", undefined, /star wars/i]
 ];
-const answers: string[] = [];
-let asked = 0;
+// Everything she sent for each question: a longer answer comes in two messages.
+const answers: string[][] = TALK.map(() => []);
+let asked = 0, lastSent = 0;
+const finished = () => !asked || (answers[asked - 1]!.length > 0 && Date.now() - lastSent > 5000);
 const realFetch = globalThis.fetch;
 globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
   const url = String(input instanceof Request ? input.url : input);
   if (!url.includes("api.telegram.org")) return realFetch(input, init);
   const answer = (result: unknown) => new Response(JSON.stringify({ ok: true, result }), { headers: { "Content-Type": "application/json" } });
-  if (url.endsWith("/sendMessage")) answers.push((JSON.parse(String(init?.body)) as { text: string }).text);
+  if (url.endsWith("/sendMessage")) { answers[asked - 1]!.push((JSON.parse(String(init?.body)) as { text: string }).text); lastSent = Date.now(); }
   if (!url.includes("/getUpdates")) return answer(url.endsWith("/getMe") ? { id: 1, username: "asa" } : true);
   // The next one goes out once she has answered the last.
-  if (asked >= TALK.length || answers.length < asked) { await wait(200); return answer([]); }
+  if (asked >= TALK.length || !finished()) { await wait(200); return answer([]); }
   const text = TALK[asked++]![0];
   return answer([{ update_id: asked, message: { message_id: asked, date: Math.floor(Date.now() / 1000), from: { id: 123456789 }, chat: { id: 123456789, type: "private" }, text } }]);
 }) as typeof fetch;
@@ -78,10 +80,10 @@ Client.prototype.login = async function (this: Client) {
 await import(pathToFileURL(join(home, "src", "index.ts")).href);
 client.emit(Events.ClientReady, client as never);
 
-for (let i = 0; i < 1800 && answers.length < TALK.length; i++) await wait(100);
+for (let i = 0; i < 2400 && !(asked === TALK.length && finished()); i++) await wait(100);
 let failed = 0;
 TALK.forEach(([said, must, never], i) => {
-  const a = answers[i] ?? "", ok = a && (!must || must.test(a)) && !(never?.test(a)) && !/SAY:|^#|\[\[/.test(a);
+  const parts = answers[i]!, a = parts.join("\n"), ok = a && new Set(parts).size === parts.length && (!must || must.test(a)) && !(never?.test(a)) && !/SAY:|^#|\[\[/m.test(a);
   if (!ok) failed++;
   console.log(`${ok ? "ok  " : "FAIL"} ${said}  ->  ${a.replace(/\n/g, " / ") || "(nothing)"}`);
 });

@@ -483,6 +483,16 @@ export function plainlyToHer(text:string, botName:string):boolean{
   if(last)return !/^(?:miss|ask|asked|blame|tell|told|love|hate|like|with|about|than|for|from|by|to|at|of|is|was|and|or|that|the|use|got|get|made|make|ping|tag|call|need|want|let|put|our|my|this|when|if|because|cuz|named|called)$/i.test(last[1]||"");
   return false;
 }
+/**
+ * Her name and someone else's tag in one message: does that person get to answer first? "can you
+ * call asa a bot @Grok" is for Grok. "asa what does @tito play" is hers, so nobody waits.
+ */
+export function friendAnswersFirst(content:string, botName:string):boolean{
+  const t=content.replace(/<@!?\d+>/g,"@them").trim();
+  if(/^@them\b/.test(t)||!plainlyToHer(t,botName))return true;
+  // Tagged at the end, after the sentence is already done: "asa is so dumb right @tito".
+  return /(?:[,.!?;:]|\b(?:right|huh|tho|though|lol|lmao+|bro|fr|ngl|it|this|rn|now|too|again|ok|yo|hey|u|you))\s*(?:@them\W*)+$/i.test(t);
+}
 const LAUGH=/^(?:l+m+f*a+o+|l+o+l+|lmfao+|(?:ha|he|ja){2,}h?|i'?m (?:dead|crying|weak|done|screaming)|dead|crying|rofl|kek+|hel+p)$/i;
 const THANKS=/^(?:thanks?(?: (?:you|u))?|ty+|thx|tysm|bet|ok(?:ay)?|k|aight|ight|cool|nice|got (?:it|u|you)|say less|perfect|good (?:looks?|shit)|gn|gm|night)$/i;
 const AGREE=/^(?:same|real+|facts?|true|fr+|exactly|agreed|w|based|ong|on god|thats? (?:real|true|facts))$/i;

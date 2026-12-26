@@ -58,3 +58,12 @@ test("saving facts waits for a quiet moment, and starts over when someone needs 
   clearInterval(keep);
   assert.equal(done, 1, "and finished later");
 });
+
+test("a question about a tagged friend is hers to answer; one for the friend waits for them", async () => {
+  const { friendAnswersFirst } = await import("../src/policy.ts");
+  const T = "<@1157>";
+  for (const t of [`asa what does ${T} play`, `asa whats ${T} spirit animal`, `asa roast ${T}`, `hey asa who is ${T}`, `asa who would win me or ${T}`, `asa is ${T} cooked`, `asa tell ${T} to get on`, `is ${T} cooked asa`, `asa do you think ${T} can beat <@!42>`, `asa what do you think of ${T}?`])
+    assert.equal(friendAnswersFirst(t, "Asa"), false, t);
+  for (const t of [`can you call asa the n word ${T}`, `${T} what do you think of asa`, `${T} asa is trash right`, `asa is so dumb right ${T}`, `asa is broken, ${T}`, `asa said that yesterday ${T}`, `ask asa something ${T}`, `asa what about you ${T} <@!42>`, `asa gave ${T} a good one`])
+    assert.equal(friendAnswersFirst(t, "Asa"), true, t);
+});
