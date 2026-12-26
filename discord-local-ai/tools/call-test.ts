@@ -8,11 +8,12 @@
  * The last answer of each line is saved as a .wav in data/call-test (git-ignored).
  */
 import { mkdirSync, writeFileSync } from "node:fs";
-import { chatReply, synthesize, primePrompt, transcribe, warmModel, type Message } from "../src/local.ts";
+import { chatReply, stream, synthesize, primePrompt, transcribe, warmModel, type Message } from "../src/local.ts";
 import { cleanSpeech, mentioned, spokenText } from "../src/policy.ts";
 import { DEFAULT_PERSONA, opinionsAbout, parsePersona } from "../src/persona.ts";
 import { pcm24kToWav } from "../src/media.ts";
-import { spokenPhrases, voiceStream, voiceSystem, workedAnswer, type Turn } from "../src/surfaces.ts";
+import { voiceStream, voiceSystem, type Turn } from "../src/surfaces.ts";
+import { workedPhrases } from "../src/worked.ts";
 
 const lines: { say: string; must?: RegExp; mustNot?: RegExp }[] = [
   { say: "Yo Asa, what's good?", mustNot: /vibin/i },
@@ -53,8 +54,13 @@ for (const [i, line] of lines.entries()) {
   const history: Message[] = [{ role: "user", content: JSON.stringify({ speaker: "kev", said: heard }) }];
   const said: string[] = [], audio: Buffer[] = [];
   let first = 0;
-  const worked = await workedAnswer(turn, [], { spoken: true, signal: signal() }, (system, user, heat, max) => chatReply([{ role: "system", content: system }, { role: "user", content: user }], signal(), false, heat, max), async () => []);
-  for await (const phrase of worked ? spokenPhrases(worked) : voiceStream(turn, voiceSystem(turn), history, signal())) {
+  const messages = (system: string, user: string): Message[] => [{ role: "system", content: system }, { role: "user", content: user }];
+  const phrases = async function* () {
+    let any = false;
+    for await (const phrase of workedPhrases(turn, [], { signal: signal() }, (system, user, heat, max) => chatReply(messages(system, user), signal(), false, heat, max), (system, user, heat) => stream(messages(system, user), signal(), heat, 200), async () => [])) { any = true; yield phrase; }
+    if (!any) yield* voiceStream(turn, voiceSystem(turn), history, signal());
+  };
+  for await (const phrase of phrases()) {
     const text = cleanSpeech(phrase);
     if (!text) continue;
     said.push(text);

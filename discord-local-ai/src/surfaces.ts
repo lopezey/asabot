@@ -15,12 +15,6 @@ import { opinionsPrompt, readsFromFile, type Opinion } from "./persona.ts";
 import { casualTurn } from "./style.ts";
 import { hasSlur } from "./slurs.ts";
 import { asksAboutPatch, keepToNotes, plainChange, patchCanned, patchOfWhat, patchNotes, patchPrompt, type PatchNotes } from "./patches.ts";
-import { afterThinking, answerPrompt, bare, JOKE_CHECK, jokePrompt, jokeSetup, maybeJoke, realQuestion, transcript, worthKnowing, type ChatLineLike } from "./smart.ts";
-import { gameTips, maybeGameTip, noTip, NOT_FOUND } from "./gametips.ts";
-import { timesNote } from "./times.ts";
-import { comeback } from "./puns.ts";
-import { formatSearchContext, needsWebSearch } from "./search.ts";
-import type { SearchResult } from "./media.ts";
 
 export interface Turn {
   name: string;
@@ -192,47 +186,4 @@ export async function patchTake(notes: PatchNotes, name: string, ask: (messages:
     if (take && take.length <= 400 && !hasSlur(take) && !isSkip(take) && !saysOwnName(take, name)) return take;
   }
   return "";
-}
-
-/** Runs her model once with these instructions. */
-export type AskOnce = (system: string, user: string, heat?: number, max?: number) => Promise<string>;
-/** A joke, a question with a right answer, or neither. Things shaped like a pun get a quick yes or no from her model. */
-export async function kindOf(said: string, name: string, ask: AskOnce): Promise<"joke" | "question" | null> {
-  if (jokeSetup(said, name)) return "joke";
-  if (maybeJoke(said, name) && /^\W*yes\b/i.test(await ask(JOKE_CHECK, bare(said, name), 0, 3).catch(() => ""))) return "joke";
-  return realQuestion(said, name) ? "question" : null;
-}
-
-/**
- * Her answer to a real question or a joke, worked out first, for Telegram and voice calls. "" when
- * it's neither or nothing came of it: then she answers her usual way.
- */
-export async function workedAnswer(t: Turn, lines: ChatLineLike[], o: { memory?: string; results?: SearchResult[]; spoken?: boolean; signal?: AbortSignal }, ask: AskOnce,
-  search: (query: string) => Promise<SearchResult[]>): Promise<string> {
-  if (t.ready || t.notes !== undefined || t.opinions.length || hasOwnAngle(t.said, t.name, t.afterHers ? t.chat?.at(-1) || "" : "")) return "";
-  const times = jokeSetup(t.said, t.name) ? "" : timesNote([...lines.slice(-10), { speaker: t.speaker, text: t.said }]);
-  const kind = times && realQuestion(t.said, t.name) ? "question" : await kindOf(t.said, t.name, ask);
-  if (!kind) return "";
-  const ready = kind === "joke" && comeback(t.said, t.recent);
-  if (ready) return ready;
-  let results = o.results || [];
-  const tips = kind === "question" && !results.length ? await gameTips(t.said, lines.slice(-4).map(l => l.text), (system, user) => ask(system, user, 0, 30), o.signal) : "";
-  if (tips === NOT_FOUND) return noTip(t.recent);
-  if (!tips && kind === "question" && !results.length && maybeGameTip(t.said) && needsWebSearch(t.said)) results = await search(t.said);
-  const chat = transcript(lines, t.speaker, t.said, t.name);
-  const aloud = o.spoken ? "\nWhat you say is spoken out loud in a call: one or two short sentences, no lists. Write numbers as digits." : "";
-  const think = async (found = "") => afterThinking(await ask(kind === "joke" ? jokePrompt(t.name, t.said)
-    : answerPrompt(t.name, (o.memory || "") + worthKnowing(chat) + tips + times + formatSearchContext(results) + found + aloud), chat, kind === "joke" ? undefined : 0.4).catch(() => ""));
-  let out = await think();
-  const wants = out.match(/^\s*\[\[\s*SEARCH\s*:\s*([^\]]+?)\s*\]\]\s*$/i);
-  if (wants) out = process.env.WEB_SEARCH === "false" ? "" : await think(formatSearchContext(await search(wants[1]!.trim())) + "\nYou already looked it up: answer now, don't ask to search again.");
-  out = out.replace(/\[\[\s*SEARCH\s*:[^\]]*\]\]/gi, "").trim();
-  return hasSlur(out) ? "" : out;
-}
-
-/** "$26.25" and "y=-58" said the way a person would, one sentence at a time. */
-export function spokenPhrases(text: string): string[] {
-  const said = text.replace(/\*/g, "").replace(/\$(\d+)\.(\d{2})\b/g, (_, d: string, c: string) => +c ? `${d} dollars and ${+c} cents` : `${d} dollars`).replace(/\$(\d+)\b/g, "$1 dollars")
-    .replace(/\by\s*=\s*/gi, "Y ").replace(/(^|\s)[-−](\d)/g, "$1negative $2").replace(/(\d)\s*%/g, "$1 percent").replace(/\s*[—–]\s*/g, ", ").replace(/&/g, " and ").replace(/\s+/g, " ").trim();
-  return said.match(/(?:\d\.\d|[^.!?])+[.!?]*/g)?.map(p => p.trim()).filter(Boolean) || [];
 }

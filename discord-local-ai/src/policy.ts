@@ -285,7 +285,7 @@ export function recitesInstructions(reply:string, instructions:string):boolean{
 export function aboutYou(text:string, botName:string):string{
   const n=botName.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
   return text.replace(new RegExp("\\b"+n+"['’]s\\b","gi"),"your").replace(new RegExp("@?\\b"+n+"\\b","gi"),"you")
-    .replace(/\bshe['’]s\b/gi,"you're").replace(/\bshe\s+(?:is|was)\b/gi,m=>/was/i.test(m)?"you were":"you are").replace(/\bshe\s+has\b/gi,"you have")
+    .replace(/\b(is|was|does|has)\s+she\b/gi,(_m,v:string)=>({is:"are",was:"were",does:"do",has:"have"} as Record<string,string>)[v.toLowerCase()]+" you").replace(/\bshe['’]s\b/gi,"you're").replace(/\bshe\s+(?:is|was)\b/gi,m=>/was/i.test(m)?"you were":"you are").replace(/\bshe\s+has\b/gi,"you have")
     .replace(/\bherself\b/gi,"yourself").replace(/\bshe\b/gi,"you").replace(/\bher\b(?=\s+(?:own|\p{L}+(?:s|ing|ed)?\b(?!\s)))/giu,"your").replace(/\bher\b/gi,"you")
     .replace(/\byou\s+was\b/gi,"you were").replace(/\byou\s+isn'?t\b/gi,"you aren't").replace(/\byou\s+(?:doesn'?t|does)\b/gi,m=>/n/i.test(m)?"you don't":"you do").replace(/\byou\s+(\p{L}{3,}?)s\b(?!['’])/giu,(m,v)=>/^(?:i|a|u|ha|wa|thi|ye|plu|bu|ga|ga|bo)$/i.test(v)?m:`you ${v}`);
 }
@@ -778,10 +778,12 @@ export function friendMentioned(text:string, names:string[]):string|null{
 export function funAboutSomeone(text:string):boolean{
   return /\b(?:(?:dream|ideal|perfect)\s+(?:girl|guy|boy|man|woman|gf|bf|girlfriend|boyfriend|wife|husband|partner|date|person|match)|soul\s?mate|spirit\s+animal|(?:love|dating)\s+life|dating\s+profile|tinder(?:\s+bio)?|red\s+flags?|villain\s+(?:arc|origin)|(?:in|from)\s+(?:a|another|their)\s+past\s+life|(?:'?s|his|her|their)\s+(?:type|aura)|if\s+@?[\p{L}\p{N}_ ]{2,30}\s+(?:was|were)\s+an?)\b/iu.test(text);
 }
-export const funNote=(random=Math.random())=>"\nIt's a made-up fun question about a friend. Give one funny picture that suits what they're like ("+at(FUN_ANGLES,random)+"), in one short line, and stop after that one idea: never tack on a second thing. Leave out what they own, buy, build or play.";
+/** Something to build it on: knowing next to nothing about them, she kept coming back to the same two pictures. */
+const FUN_TOPICS=["sleep","bad weather","an old car","a pet","a grocery store","a group project","a road trip","a board game","a haunted house","laundry","a wedding","karaoke","an elevator","a library","a parking lot","a museum","camping","a houseplant","a phone battery","a yard sale"];
+export const funNote=(random=Math.random(),topic=Math.random())=>"\nIt's a made-up fun question about a friend. Give one funny picture that suits what they're like ("+at(FUN_ANGLES,random)+"), set around "+at(FUN_TOPICS,topic)+", in one short line, and stop after that one idea: never tack on a second thing. Leave out what they own, buy, build or play, and never go by their name or where they might be from.";
 export function asksAboutFriend(text:string, names:string[], speaker:string):string|null{
   if(funAboutSomeone(text)||/\b(?:mean|means|meant)\b/i.test(text))return null; // not something to look up
-  if(!/\bwhat(?:'?s|\s+(?:does|is|has|are|did|do))\b|\bany\s+(?:news|updates?)\b|\btell\s+me\s+about\b|\bwho\s+is\b|\bwhere(?:'?s|\s+(?:is|does|has))\b|\bhow(?:'?s|\s+(?:is|has))\b/i.test(text))return null;
+  if(!/\bwhat(?:'?s|\s+(?:does|is|has|are|did|do))\b|\bany\s+(?:news|updates?)\b|\btell\s+me\s+about\b|\bwho\s+is\b|\bwhere(?:'?s|(?:\s+(?:tf|the\s+(?:hell|fuck)))?\s+(?:is|does|has))\b|\bhow(?:'?s|\s+(?:is|has))\b/i.test(text))return null;
   if(/\b(?:know|remember|think)\s+(?:about|of)\s+me\b|\babout\s+me\b|\bwhat\s+do\s+i\s+(?:like|play|main)\b/i.test(text))return speaker;
   return friendMentioned(text,names.filter(n=>n!==speaker));
 }

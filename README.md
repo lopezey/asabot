@@ -10,7 +10,7 @@
     <img src="https://img.shields.io/badge/Python-3.11-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.11" />
     <img src="https://img.shields.io/badge/.NET-8_Tray_App-512BD4?style=flat-square&logo=dotnet&logoColor=white" alt=".NET 8" />
     <img src="https://img.shields.io/badge/Docker-GHCR_CPU_%26_GPU-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker" />
-    <img src="https://img.shields.io/badge/Tests-195_Passing-2ea44f?style=flat-square" alt="195 Tests Passing" />
+    <img src="https://img.shields.io/badge/Tests-208_Passing-2ea44f?style=flat-square" alt="208 Tests Passing" />
   </p>
 
   <p>
@@ -39,6 +39,7 @@
 | **Asa Wrapped** | `/wrapped` recaps any month or year from the saved chat: top yappers, signature words, top reactions, the most-reacted message (pictures included, reposted with the recap) and roast awards. Posts itself on the 1st of each month (and a yearly one on January 1st) when `WRAPPED_CHANNEL_ID` is set. |
 | **Who Said It?** | `/whosaid` quotes a real line from a public channel; people guess the author with buttons. 2 points for the first right guess, 1 after, with a saved leaderboard. |
 | **Reminders** | "asa remind me at 8 to queue", "in 20 min", "every monday at 9": she answers with the time and pings you then, where you asked (channel, DM, Telegram, or the call's chat). Tell her "my time zone is pacific" once, or say "at 8pm est", if you're not in the server's. Ask "what are my reminders" or cancel one. They survive restarts, and ones from a DM never come up in the server. |
+| **Passing things on** | "asa remind @dizzy to get on", "tell juno he owes me 20", "ask kev if the raid is on": she says it to them in the channel, only what you said, and doesn't ping anyone herself. With a time in it, each person has to ask for their own reminder. Asked in a DM, she doesn't bring it to the server. |
 | **Birthdays** | Tell her yours in the server ("asa my birthday is march 3") or use `/birthday`, and she posts something that day. Only you can set yours, and she never asks for the year. |
 | **Patch Alerts** | Off until someone with Manage Server adds a game and picks a channel with `/patches`. When that game gets a new patch she posts a short take from the real notes, with the link. Works for games on Steam, plus Minecraft (Java), Valorant, League and Overwatch. |
 | **Server Butler** | On Unraid she watches disks (temperature, space, errors), parity checks and Docker containers, and DMs you (only you) when something changes. Ask her "is plex down?" or "what's eating my ram?", or run `/server`. Read-only. |
@@ -92,6 +93,10 @@ flowchart LR
 │   │   ├── gametips.ts       # Game tips read from the game's own wiki
 │   │   ├── deadlock.ts       # Deadlock builds and counters from match numbers (deadlock-api.com)
 │   │   ├── puns.ts           # Comebacks to puns
+│   │   ├── worked.ts         # Answers to real questions, shared by chat, calls and Telegram
+│   │   ├── exact.ts          # Bill splits, tips, percentages and letter swaps, done in code
+│   │   ├── passon.ts         # "tell dizzy to...", and knowing when "her" means Asa
+│   │   ├── tidy.ts           # Cuts long comebacks, catches made-up quotes and messages
 │   │   ├── patchalerts.ts    # Posts about new patches (off by default)
 │   │   ├── butler.ts         # Unraid disk, parity & Docker watcher
 │   │   ├── telegram.ts       # Telegram long-polling bridge
@@ -104,7 +109,7 @@ flowchart LR
 │   ├── launcher/             # .NET 8 Windows tray app (Asa.csproj, Program.cs, asa.ico)
 │   ├── tools/                # Style training, backfill, meme captioning & voice ref scripts
 │   ├── Dockerfile            # Single-container Linux image (:cpu & :latest)
-│   └── tests/                # 195 automated unit & integration tests
+│   └── tests/                # 208 automated unit & integration tests
 ├── docker-compose.yml        # Multi-service Docker Compose setup
 ├── Start Asa.cmd             # Windows direct launcher
 ├── Train Asa.cmd             # Launch local style trainer UI

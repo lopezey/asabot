@@ -5,9 +5,11 @@ import { famousLine } from "../src/lines.ts";
 import { cueNote } from "../src/cues.ts";
 import { maybeGameTip, noTip, parseTopic, tipsFrom, wikisFor } from "../src/gametips.ts";
 import { timesNote } from "../src/times.ts";
-import { deadlockFacts, readHero, readItem } from "../src/deadlock.ts";
+import { deadlockFacts, deadlockLine, readHero, readItem } from "../src/deadlock.ts";
 import { comeback, riddle } from "../src/puns.ts";
-import { spokenPhrases, workedAnswer, type Turn } from "../src/surfaces.ts";
+import type { Turn } from "../src/surfaces.ts";
+import { saidLive, spokenPhrases, workedAnswer } from "../src/worked.ts";
+import { exactAnswer } from "../src/exact.ts";
 
 test("real questions and problems get the answering prompt, banter and questions about her don't", () => {
   for (const t of ["asa split 87.50 between 4 of us with 20% tip", "asa how do i stop dying to malenia", "asa my pc keeps shutting off when i play games", "asa i put way too much salt in my soup", "asa which one then", "asa movie at 8 or 10? dizzy works til 9", "asa if u pass the person in 2nd place what place are u in", "asa if the raid starts at 9 and takes 2 and a half hours when are we done", "asa what does dizzy mean by that"])
@@ -95,17 +97,18 @@ test("Deadlock tips come from the match numbers", () => {
     readHero({ id: 2, name: "Lady Geist", description: {}, popular_items: { early_game: [pick(12, 40, 50)] } })];
   const items = [readItem({ id: 10, name: "Rapid Rounds", item_slot_type: "weapon", cost: 800, properties: {} }), readItem({ id: 11, name: "Rare Thing", item_slot_type: "weapon", properties: {} }),
     readItem({ id: 12, name: "Metal Skin", item_slot_type: "vitality", cost: 3200, description: { desc: "Become <span>immune to bullets</span>." }, properties: {} })];
-  const against = deadlockFacts("how do i counter haze", heroes, items, [{ hero_id: 2, enemy_hero_id: 1, wins: 2600, matches_played: 5000 }]);
-  assert.match(against, /Lady Geist \(wins 52%\)/);
-  assert.match(against, /gun damage, so items that block it help: Metal Skin/);
-  const build = deadlockFacts("best build for haze", heroes, items, []);
-  assert.match(build, /early: Rapid Rounds/);
-  assert.doesNotMatch(build, /Rare Thing/);
-  assert.match(deadlockFacts("what does metal skin do", heroes, items, []), /immune to bullets/);
-  assert.match(deadlockFacts("what do i build on geist", heroes, items, []), /Lady Geist/);
-  assert.equal(deadlockFacts("best map", heroes, items, []), "");
+  const matchups = [{ hero_id: 2, enemy_hero_id: 1, wins: 2600, matches_played: 5000 }], say = (q: string) => deadlockLine(q, heroes, items, matchups, () => 0);
+  assert.equal(say("how do i counter haze"), "play Lady Geist, they do well against Haze this month. if you're stuck on your hero get Metal Skin for the bullets");
+  assert.match(say("who does lady geist counter"), /Lady Geist does well against Haze/);
+  assert.match(say("what does metal skin do"), /become immune to bullets\. 3200 souls/);
+  assert.equal(say("best map"), "");
+  assert.equal(say("is haze fun"), "");
+  const facts = deadlockFacts("tips for playing haze", heroes, items, []);
+  assert.match(facts, /early: Rapid Rounds/);
+  assert.doesNotMatch(facts, /Rare Thing/);
+  assert.match(deadlockFacts("how do i play geist", heroes, items, []), /Lady Geist/);
   const misheard = [readHero({ id: 3, name: "Vindicta", description: {} }), readHero({ id: 4, name: "Seven", description: {} })];
-  assert.match(deadlockFacts("what should i build on vindic2", misheard, items, []), /Vindicta/);
+  assert.match(deadlockFacts("how do i play vindic2", misheard, items, []), /Vindicta/);
   assert.equal(deadlockFacts("what even is the best way to indicate lanes", misheard, items, []), "");
 });
 
@@ -127,8 +130,33 @@ test("spoken answers have no symbols and come a sentence at a time", () => {
 test("banter isn't worked out, and a question on a call is", async () => {
   const turn = (said: string): Turn => ({ name: "Asa", speaker: "Juno", said, recent: [], opinions: [] });
   let calls = 0;
-  const ask = async () => { calls++; return "# 105 over 4\nSAY: 26.25 each"; };
+  const ask = async () => { calls++; return "# 105 over 4\nSAY: it scatters"; };
   assert.equal(await workedAnswer(turn("Asa, im starving"), [], {}, ask, async () => []), "");
   assert.equal(calls, 0);
-  assert.equal(await workedAnswer(turn("Asa. Split 87.50 between 4 of us"), [], { spoken: true }, ask, async () => []), "26.25 each");
+  assert.equal(await workedAnswer(turn("Asa. Why is the sky blue"), [], { spoken: true }, ask, async () => []), "it scatters");
+});
+
+test("bill splits, tips and percentages are worked out in code", () => {
+  assert.match(exactAnswer("Asa, split $87.50 between four of us with a 20% tip."), /\$26\.25/);
+  assert.match(exactAnswer("asa split 87.50 between 4 of us with 20 percent tip", ["$26.25 each, $105 with the tip"], () => 0), /\$105 total so \$26\.25/);
+  assert.match(exactAnswer("asa whats 18% tip on 64"), /\$11\.52/);
+  assert.match(exactAnswer("asa whats 15% of 240?"), /\b36\b/);
+  assert.match(exactAnswer("split 100 between 3", [], () => 0), /\$33\.33 each/);
+  for (const other of ["split 90 between 3 friends and me", "split 60 between 3 but dizzy only had a coke", "split the fire between us", "20% tip is too much", "asa split us up", "split 40 between 2 with a tip"]) assert.equal(exactAnswer(other), "", other);
+});
+
+test("on a call she never says the hidden line, and starts at the first phrase", async () => {
+  const say = async (text: string) => { const out: string[] = []; for await (const p of saidLive((async function* () { for (const c of text.match(/.{1,3}/gs)!) yield c; })())) out.push(p); return out; };
+  assert.deepEqual(await say("# 87.5 plus 20 percent. over four\nSAY: 26.25 each. pay up"), ["26.25 each.", "pay up"]);
+  assert.deepEqual(await say("Sure. it scatters"), ["Sure.", "it scatters"]);
+  assert.deepEqual(await say("SAY: [[SEARCH: haze, the hero. deadlock]]"), ["[[SEARCH: haze, the hero. deadlock]]"]);
+  assert.deepEqual(await say("# thought about it and never said anything"), []);
+});
+
+test("letter swaps are done in code, and never make a word she doesn't say", () => {
+  assert.match(exactAnswer("asa replace the b in bat with a c, what word is it"), /\bcat\b/);
+  assert.match(exactAnswer("swap the l in lake for an m"), /\bmake\b/);
+  assert.equal(exactAnswer("change the d in dog to f. one word reply"), "fog");
+  assert.match(exactAnswer("replace the z in bat with a c"), /no z in bat|doesn't have a z/);
+  for (const bait of ["replace b in the word bigger with n", "replace the b in bigger with an n", "swap the b in bigge with n", "replace the w in wag with f"]) assert.equal(exactAnswer(bait), "", bait);
 });

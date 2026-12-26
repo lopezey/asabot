@@ -54,46 +54,97 @@ export function named<T extends { name: string }>(list: T[], said: string): T | 
     list.find(x => { const n = norm(x.name); return n.length > 5 && !n.includes(" ") && words.some(w => Math.abs(w.length - n.length) < 3 && apart(w, n) <= Math.floor(n.length / 4 + 0.25)); });
 }
 
-const AGAINST = /\b(?:counters?|against|beats?|vs|versus|stop|kill|deal\s+with|handle|fight|dying\s+to|losing\s+to|survive)\b/i;
+const AGAINST = /\b(?:counters?|countering|against|beats?|vs|versus|stop|kill|deal\s+with|handle|fight|dying\s+to|losing\s+to|survive)\b/i;
 const best = (picks: Pick[], items: Map<number, Item>, used: Set<string>) => picks.filter(p => p.pick_pct >= 15 && items.has(p.item_id) && !used.has(items.get(p.item_id)!.name))
   .sort((a, b) => b.winrate_pct + b.pick_pct / 10 - a.winrate_pct - a.pick_pct / 10).slice(0, 3).map(p => { const n = items.get(p.item_id)!.name; used.add(n); return n; });
 
-/** What to tell her about the hero or item they asked about, or "" when it's neither. */
-export function deadlockFacts(said: string, heroes: Hero[], items: Item[], matchups: Matchup[]): string {
-  const hero = named(heroes, said), byId = new Map(items.map(i => [i.id, i]));
-  if (!hero) {
-    const item = named(items.filter(i => i.does), said);
-    if (!item) return "";
-    // Named, or her model makes up who it's good on.
-    const buyers = heroes.map(h => ({ name: h.name, pct: Math.max(0, ...[...h.popular.early, ...h.popular.mid, ...h.popular.late].filter(p => p.item_id === item.id).map(p => p.pick_pct)) }))
-      .filter(h => h.pct >= 10).sort((a, b) => b.pct - a.pct).slice(0, 3).map(h => h.name);
-    return `- ${item.name}, a ${item.slot} item for ${item.cost} souls: ${item.does}` + `\n- Bought most by: ${buyers.join(", ") || "no hero in particular, any of them can use it"}`;
-  }
-  const facts = [`- ${hero.name}: ${hero.role}. ${hero.playstyle}`], used = new Set<string>();
-  if (AGAINST.test(said)) {
-    const winning = matchups.filter(m => m.enemy_hero_id === hero.id && m.hero_id !== hero.id && m.matches_played >= 2000)
-      .map(m => ({ name: heroes.find(h => h.id === m.hero_id)?.name, rate: 100 * m.wins / m.matches_played })).filter(m => m.name).sort((a, b) => b.rate - a.rate).slice(0, 4);
-    if (winning.length) facts.push(`- Heroes that do best against ${hero.name} this month: ${winning.map(m => `${m.name} (wins ${m.rate.toFixed(0)}%)`).join(", ")}`);
-    const slots = [...hero.popular.early, ...hero.popular.mid, ...hero.popular.late].filter(p => p.pick_pct >= 25).map(p => byId.get(p.item_id)?.slot);
-    const gun = slots.filter(s => s === "weapon").length >= slots.filter(s => s === "spirit").length;
-    // The ones people really buy, off every hero's list.
-    const bought = new Map<number, number>();
-    for (const h of heroes) for (const p of [...h.popular.early, ...h.popular.mid, ...h.popular.late]) bought.set(p.item_id, (bought.get(p.item_id) || 0) + p.pick_pct);
-    const stops = items.filter(i => i.slot === "vitality" && (gun ? i.stops.bullet : i.stops.spirit)).filter(i => bought.has(i.id)).sort((a, b) => bought.get(b.id)! - bought.get(a.id)!).slice(0, 4).map(i => i.name);
-    facts.push(`- Most ${hero.name} players build ${gun ? "gun damage" : "spirit damage"}` + (stops.length ? `, so items that block it help: ${stops.join(", ")}` : ""));
-  } else {
-    const line = (when: string, picks: Pick[]) => { const names = best(picks, byId, used); return names.length ? `- ${when}: ${names.join(", ")}` : ""; };
-    facts.push(...[line("Items that win most early", hero.popular.early), line("Mid game", hero.popular.mid), line("Late game", hero.popular.late)].filter(Boolean));
-  }
-  return facts.join("\n");
+/** Who it's about: "what should i build on abrams against haze" is abrams (mine) and haze (foe). */
+function sides(said: string, heroes: Hero[]): { mine?: Hero; foe?: Hero } {
+  const at = said.match(AGAINST);
+  if (!at) return { mine: named(heroes, said) };
+  const after = said.slice(at.index! + at[0].length), foe = named(heroes, after) ?? named(heroes, said);
+  return { foe, mine: foe && named(heroes.filter(h => h !== foe), said) };
+}
+/**
+ * Heroes that do well against this one, or that it does well against. Measured against how they do
+ * in general: the month's strongest heroes would be the "counter" to everybody otherwise.
+ */
+function matched(hero: Hero, heroes: Hero[], matchups: Matchup[], beats = false): string[] {
+  const other = (m: Matchup) => beats ? m.enemy_hero_id : m.hero_id, rate = (list: Matchup[]) => list.reduce((n, m) => n + m.wins, 0) / list.reduce((n, m) => n + m.matches_played, 0);
+  const all = matchups.filter(m => m.hero_id !== m.enemy_hero_id);
+  const found = all.filter(m => (beats ? m.hero_id : m.enemy_hero_id) === hero.id && m.matches_played >= 2000)
+    .map(m => ({ name: heroes.find(h => h.id === other(m))?.name, rate: rate([m]), gain: rate([m]) - rate(all.filter(x => other(x) === other(m))) })).filter(m => m.name);
+  const winning = found.filter(m => m.rate >= 0.48);
+  return (winning.length > 1 ? winning.sort((a, b) => b.gain - a.gain) : found.sort((a, b) => b.rate - a.rate)).slice(0, 4).map(m => m.name!);
+}
+/** What this hero's players mostly deal, and the items people really buy that block it. */
+function blocks(hero: Hero, heroes: Hero[], items: Item[]): { gun: boolean; stops: string[] } {
+  const byId = new Map(items.map(i => [i.id, i])), all = (h: Hero) => [...h.popular.early, ...h.popular.mid, ...h.popular.late];
+  const slots = all(hero).filter(p => p.pick_pct >= 25).map(p => byId.get(p.item_id)?.slot);
+  const gun = slots.filter(s => s === "weapon").length >= slots.filter(s => s === "spirit").length, bought = new Map<number, number>();
+  for (const h of heroes) for (const p of all(h)) bought.set(p.item_id, (bought.get(p.item_id) || 0) + p.pick_pct);
+  return { gun, stops: items.filter(i => i.slot === "vitality" && (gun ? i.stops.bullet : i.stops.spirit) && bought.has(i.id)).sort((a, b) => bought.get(b.id)! - bought.get(a.id)!).slice(0, 4).map(i => i.name) };
+}
+function builds(hero: Hero, items: Item[]): { early: string[]; mid: string[]; late: string[] } {
+  const byId = new Map(items.map(i => [i.id, i])), used = new Set<string>();
+  return { early: best(hero.popular.early, byId, used), mid: best(hero.popular.mid, byId, used), late: best(hero.popular.late, byId, used) };
 }
 
-export async function deadlockTips(said: string, signal: AbortSignal): Promise<string> {
+/** Notes about the hero they asked about, for a question the ready lines below don't cover. "" when no hero is named. */
+export function deadlockFacts(said: string, heroes: Hero[], items: Item[], matchups: Matchup[]): string {
+  const { mine, foe } = sides(said, heroes), hero = mine ?? foe;
+  if (!hero) return "";
+  const b = builds(hero, items), beatenBy = matched(hero, heroes, matchups);
+  return [`- ${hero.name}: ${hero.role}. ${hero.playstyle}`, b.early.length ? `- Items that win most early: ${b.early.join(", ")}` : "", b.mid.length ? `- Mid game: ${b.mid.join(", ")}` : "",
+    b.late.length ? `- Late game: ${b.late.join(", ")}` : "", beatenBy.length ? `- Heroes that do best against ${hero.name} this month: ${beatenBy.join(", ")}` : ""].filter(Boolean).join("\n");
+}
+
+const BUILD = /\b(?:builds?|buy|items?|loadout|rush|get|run)\b/i;
+/** "who does haze counter": the other way around. */
+const WHO_IT_BEATS = /\b(?:who|what)\b.{0,12}\b(?:does|do|can|is|are)\b.+\b(?:counters?|beats?|kill|good\s+(?:against|vs))\W*$/i;
+/**
+ * The answer to the usual questions (builds, counters, what an item does), written here: given the
+ * same numbers, her model adds heroes and advice that aren't in them. "" for anything else.
+ */
+export function deadlockLine(said: string, heroes: Hero[], items: Item[], matchups: Matchup[], random: () => number = Math.random): string {
+  const one = <T>(from: T[]) => from[Math.min(from.length - 1, Math.floor(random() * from.length))]!;
+  // Two of the best few, so the same question doesn't always get the same words.
+  const two = (from: string[]) => { const a = one(from), rest = from.filter(x => x !== a); return rest.length ? [a, one(rest)] : from; };
+  const and = (names: string[]) => names.join(" and "), or = (names: string[]) => names.join(" or ");
+  const { mine, foe } = sides(said, heroes);
+  if (foe && !mine && WHO_IT_BEATS.test(said)) {
+    const beats = matched(foe, heroes, matchups, true);
+    return beats.length ? one([`${foe.name} does well against ${and(two(beats))} right now`, `${and(two(beats))} lose to ${foe.name} the most this month`]) : "";
+  }
+  if (mine && BUILD.test(said) || mine && foe) {
+    const b = builds(mine, items), block = foe && blocks(foe, heroes, items);
+    if (!b.early.length || !b.mid.length) return "";
+    const extra = block?.stops.length ? `. ${or(two(block.stops))} for ${foe!.name}'s ${block.gun ? "bullets" : "spirit damage"}` : "";
+    const late = b.late.length ? `, ${one(b.late)} late` : "";
+    return one([`${and(two(b.early))} early, then ${and(two(b.mid))}${late}`, `start ${and(two(b.early))}, go into ${and(two(b.mid))}${late}`, `on ${mine.name} i'd open ${and(two(b.early))}, then ${and(two(b.mid))}${late}`]) + extra;
+  }
+  if (foe) {
+    const winners = matched(foe, heroes, matchups), { gun, stops } = blocks(foe, heroes, items);
+    if (!winners.length && !stops.length) return "";
+    const who = winners.length ? or(two(winners)) : "", what = stops.length ? or(two(stops)) : "", damage = gun ? "bullets" : "spirit damage";
+    if (!who) return `${what} for the ${damage}`;
+    if (!what) return `play ${who}, they do well against ${foe.name} right now`;
+    return one([`play ${who}, they do well against ${foe.name} this month. if you're stuck on your hero get ${what} for the ${damage}`, `${who}. or buy ${what}, ${foe.name} is mostly ${damage}`, `${foe.name} is mostly ${damage} so ${what} helps a lot. ${who} if you can swap`]);
+  }
+  const item = mine ? undefined : named(items.filter(i => i.does), said);
+  if (!item) return "";
+  const does = (item.does.match(/^.{20,220}?[.!](?=\s|$)/)?.[0] ?? item.does.slice(0, 220)).replace(/[.\s]+$/, "").replace(/^[A-Z](?=[a-z])/, c => c.toLowerCase());
+  return one([`${item.name}: ${does}. ${item.cost} souls`, `${does}. it's ${item.cost} souls`, `it's a ${item.cost} soul ${item.slot} item. ${does}`]);
+}
+
+/** Ready to say, or notes for her model. Both empty when no hero or item is named. */
+export async function deadlockTips(said: string, signal: AbortSignal): Promise<{ ready: string; facts: string }> {
   const [heroes, items] = await Promise.all([
     get("/v1/assets/heroes?only_active=true", r => r.map(readHero), signal),
     get("/v1/assets/items/by-type/upgrade", r => r.filter(i => i.shopable !== false).map(readItem), signal)
   ]);
   const needs = AGAINST.test(said) && named(heroes, said);
   const matchups = needs ? await get("/v1/analytics/hero-counter-stats", r => r.map(m => ({ hero_id: m.hero_id, enemy_hero_id: m.enemy_hero_id, wins: m.wins, matches_played: m.matches_played })), signal).catch(() => []) : [];
-  return deadlockFacts(said, heroes, items, matchups);
+  const ready = deadlockLine(said, heroes, items, matchups);
+  return { ready, facts: ready ? "" : deadlockFacts(said, heroes, items, matchups) };
 }

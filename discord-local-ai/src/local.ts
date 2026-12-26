@@ -63,11 +63,13 @@ export async function synthesize(text:string, voice:string, signal:AbortSignal):
   const r=await checked(speech+"/speak",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text,voice,speed}),signal:AbortSignal.any([signal,AbortSignal.timeout(60000)])});
   return Buffer.from(await r.arrayBuffer());
 }
-export async function* generate(messages:Message[], signal:AbortSignal):AsyncGenerator<string>{
-  const r=await checked(ollama+"/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model,messages,stream:true,think:false,keep_alive:keepAlive,options:{temperature:0.65,top_p:0.9,repeat_penalty:1.1,num_predict:72,num_ctx:numCtx}}),signal:AbortSignal.any([signal,AbortSignal.timeout(90000)])});
+/** What her model writes, piece by piece as it comes. */
+export async function* stream(messages:Message[], signal:AbortSignal, temperature=0.65, maxTokens=72):AsyncGenerator<string>{
+  const r=await checked(ollama+"/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model,messages,stream:true,think:false,keep_alive:keepAlive,options:{temperature,top_p:0.9,repeat_penalty:1.1,num_predict:maxTokens,num_ctx:numCtx}}),signal:AbortSignal.any([signal,AbortSignal.timeout(90000)])});
   if (!r.body) throw Error("No Ollama response stream");
-  let buffer="", sentence="";
+  let buffer="";
   const reader=r.body.getReader(), decoder=new TextDecoder();
+  const read=(line:string)=>{const part=JSON.parse(line);if(part.error)throw Error("Ollama generation error");return part.message?.content||""};
   try {
     while(true){
       const {done,value}=await reader.read();
@@ -76,24 +78,25 @@ export async function* generate(messages:Message[], signal:AbortSignal):AsyncGen
       let index:number;
       while((index=buffer.indexOf("\n"))>=0){
         const line=buffer.slice(0,index); buffer=buffer.slice(index+1);
-        if(!line.trim())continue;
-        const part=JSON.parse(line);
-        if(part.error)throw Error("Ollama generation error");
-        sentence+=part.message?.content||"";
-        let cut:number;
-        while((cut=phraseEnd(sentence))>0){
-          const phrase=sentence.slice(0,cut).trim();
-          sentence=sentence.slice(cut).trimStart();
-          yield phrase;
-        }
+        if(line.trim())yield read(line);
       }
     }
-    if(buffer.trim()){
-      const part=JSON.parse(buffer); if(part.error) throw Error("Ollama generation error");
-      sentence+=part.message?.content||"";
-    }
-    if(sentence.trim())yield sentence.trim();
+    if(buffer.trim())yield read(buffer);
   } finally { await reader.cancel().catch(()=>{}); }
+}
+/** The same, a phrase at a time. */
+export async function* generate(messages:Message[], signal:AbortSignal):AsyncGenerator<string>{
+  let sentence="";
+  for await(const piece of stream(messages,signal)){
+    sentence+=piece;
+    let cut:number;
+    while((cut=phraseEnd(sentence))>0){
+      const phrase=sentence.slice(0,cut).trim();
+      sentence=sentence.slice(cut).trimStart();
+      yield phrase;
+    }
+  }
+  if(sentence.trim())yield sentence.trim();
 }
 
 // A CPU-only host reads ~60 prompt tokens/s and writes ~9 tokens/s: a long answer after a web

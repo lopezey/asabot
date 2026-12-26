@@ -19,6 +19,8 @@ const ASKS = new RegExp([
 ].join("|"), "i");
 /** "my pc keeps shutting off", "i put too much salt in my soup": wants a fix, not a bit. */
 const PROBLEM = /\bmy\s+(?:\w+\s+){1,3}(?:keeps?|won'?t|wont|doesn'?t|doesnt|isn'?t|isnt|stopped|broke|crashe[sd]|is\s+(?:broken|stuck|frozen|leaking|lagging|overheating|not\s+\w+ing))\b|\bi\s+(?:put|added|used)\s+(?:way\s+)?too\s+(?:much|many)\b|\bi\s+(?:can'?t|cant)\s+(?:figure\s+out|get\s+(?:my|the|it|this)|connect|log\s*in|install)\b/i;
+/** A problem at home, not news: nothing to look up. */
+export const fixIt = (said: string, name: string) => PROBLEM.test(bare(said, name));
 /** About her, or an invitation to mess around: that's banter, and her usual self answers it better. */
 const ABOUT_HER = /\b(?:are|r|is|were|was|did|have|had|do|does|can|could|will|would|why)\s+(?:u|you)\b(?!\s+(?:rather|say|explain|split|tell|help|call|spell|know\s+(?:how|why|what|when|where|who)|crack|make|cook|fix|get\s+rid|do\s+(?:a|the))\b)|\b(?:ur|your|yourself|urself)\b|\b(?:u|you)\s+(?:good|ok|up|down|there|alive|real|think\s+of\s+me|like|love|hate|miss|want|feel)\b|\bwyd\b|\bwhat'?s\s+(?:up|good|poppin|new)\b|\bhow'?s\s+it\s+going\b/i;
 
@@ -52,11 +54,16 @@ export const JOKE_CHECK = "Is the message a pun or a joke, or is someone just te
 
 const VOICE = (name: string) => `You are ${name}, a sharp, dry-witted friend in a small Discord group.`;
 const LIMITS = " Pick a side when it's an opinion, politics included, and say it bluntly, but never insult a whole group of people. Never mention being an AI.";
-export function answerPrompt(name: string, extra = ""): string {
+/** Numbers, options or conditions: she gets those wrong without working them out first. The rest she answers straight, in a third of the time. */
+export function needsWorking(said: string): boolean {
+  return /\d|\b(?:two|three|four|five|six|seven|eight|nine|ten|twenty|fifty|hundred|half|double|twice|percent|dozen)\b|\b(?:or|if|than|which|either|right|wrong|settle|split|left|fair)\b|\bhow\s+(?:much|many|long|old|far|late|early)\b|\bwhen(?:'?s|\s+(?:is|are|do|does|did|should|can|will))\b|\bwhat\s+(?:time|day)\b/i.test(said);
+}
+/** work: she works it out on a hidden line first. lookUp: she may ask for a web search. */
+export function answerPrompt(name: string, extra = "", work = true, lookUp = true): string {
   return VOICE(name) + " The last message is a real question or problem, so being right and useful comes first: give the actual answer, fix or pick, using what was said in the chat." + LIMITS +
     " Text it like a friend: lowercase, casual, one or two short sentences, no emoji, no lecture. Only a list or steps they asked for may be longer. A message you write for them to send has no blanks to fill in. Lines in the chat by " + name + " are yours: stand by them unless you got something wrong." +
-    "\nIf it's about something recent, or a game, show or person you don't really know, write only: SAY: [[SEARCH: what to look up]]" +
-    "\nOtherwise work it out first on one line starting with '#', step by step in about 40 words: what's asked, then each option or number checked against what people in the chat said (someone busy until a time can't make anything before it), then the result. Then a last line starting with 'SAY:' with only your message." + extra;
+    (lookUp ? "\nIf it's about something recent, or a game, show or person you don't really know, write only: SAY: [[SEARCH: what to look up]]\nOtherwise " : "\nNow ") +
+    (!work ? "write only your message." : "work it out first on one line starting with '#', step by step in about 40 words: what's asked, then each option or number checked against what people in the chat said (someone busy until a time can't make anything before it), then the result. Then a last line starting with 'SAY:' with only your message.") + extra;
 }
 export function jokePrompt(name: string, said = ""): string {
   if (riddle(said)) return VOICE(name) + " The last message is a riddle or the setup of a joke. On one line starting with '#': the word in the punchline that means two things. Then a last line starting with 'SAY:' with only the punchline, lowercase, as short as it can be. If it turns out to be a real question, just answer it like a friend would.";

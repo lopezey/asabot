@@ -14,6 +14,7 @@ import { cleanSpeech, cleanChatReply, recitesInstructions, textSystemPrompt, sys
 import { hasSlur } from "../src/slurs.ts";
 import { parsePersona, DEFAULT_PERSONA, opinionsAbout } from "../src/persona.ts";
 import * as surfaces from "../src/surfaces.ts";
+import * as worked_ from "../src/worked.ts";
 
 const arg = (k: string) => { const i = process.argv.indexOf("--" + k); return i > 0 ? process.argv[i + 1] : undefined; };
 const label = (arg("label") || "latest").replace(/[^\w.-]/g, "_");
@@ -75,12 +76,12 @@ for (const surface of ["voice", "telegram"] as const) {
       const turn: surfaces.Turn = { name, speaker, said: c.say, recent: recent.slice(-25), opinions: opinionsAbout(c.say, opinions) };
       let text = "", told = "";
       const before = (c.before || []).map(l => ({ speaker: l.split(": ")[0]!, text: l.split(": ")[1]!, own: false }));
-      const worked = await surfaces.workedAnswer(turn, before, { spoken: surface === "voice" }, (system, user, heat, max) => chatReply([{ role: "system", content: system }, { role: "user", content: user }], AbortSignal.timeout(120_000), false, heat, max), async () => []);
+      const worked = await worked_.workedAnswer(turn, before, { spoken: surface === "voice" }, (system, user, heat, max) => chatReply([{ role: "system", content: system }, { role: "user", content: user }], AbortSignal.timeout(120_000), false, heat, max), async () => []);
       if (surface === "voice") {
         const sys = surfaces.voiceSystem(turn);
         told = systemPrompt(name);
         const parts: string[] = [];
-        for await (const chunk of worked ? surfaces.spokenPhrases(worked) : surfaces.voiceStream(turn, sys, [{ role: "user", content: JSON.stringify({ speaker, said: c.say }) }], AbortSignal.timeout(120_000))) {
+        for await (const chunk of worked ? worked_.spokenPhrases(worked) : surfaces.voiceStream(turn, sys, [{ role: "user", content: JSON.stringify({ speaker, said: c.say }) }], AbortSignal.timeout(120_000))) {
           const t = cleanSpeech(chunk);
           if (t && !hasSlur(t)) parts.push(t);
         }

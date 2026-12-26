@@ -89,7 +89,6 @@ async function readWiki(api: string, page: string, said: string, signal: AbortSi
 }
 
 /** It's about a game and there's nothing to read: told not to, her model still makes tips up, so she says so instead. */
-export const NOT_FOUND = "not found";
 const NO_TIP = ["no clue, i looked it up and got nothing", "couldn't find anything on that one, somebody in here has to know", "looked it up and came back empty, ask someone who actually plays it", "nothing i found covers that and i'm not gonna make something up",
   "that one beats me, i checked and there's nothing", "wish i knew, the wiki was no help", "i got nothing on that, and yeah i looked", "not a clue. if you figure it out tell me"];
 export function noTip(recent: string[], random = Math.random()): string {
@@ -97,19 +96,21 @@ export function noTip(recent: string[], random = Math.random()): string {
   return from[Math.min(from.length - 1, Math.floor(random * from.length))]!;
 }
 
-/** Tips for the prompt, or "" when it isn't about a game . NOT_FOUND when it is and there was nothing to read. */
-export async function gameTips(said: string, before: string[], ask: Ask, signal?: AbortSignal): Promise<string> {
-  if (!maybeGameTip(said) || process.env.WEB_SEARCH === "false") return "";
-  const named: [string, string] | null = /\bdeadlock\b/i.test(said) ? ["Deadlock", ""] : null;
-  const topic = named ?? parseTopic(await ask(NAME_IT, (before.length ? `Said just before: ${before.slice(-3).join(" / ").slice(-300)}\n` : "") + `The question: ${said}`).catch(() => ""));
-  if (!topic) return "";
-  const [game, page] = topic, limit = AbortSignal.timeout(6000), sig = signal ? AbortSignal.any([signal, limit]) : limit;
-  const fromDeadlock = async () => {
-    const facts = await deadlockTips(said + " " + page, sig).catch(() => "");
-    return facts ? `\nAbout Deadlock, from this month's matches. Your answer has to come from this, not from memory: name the few items or heroes that help most with what they asked, and no others.\n${facts}` : "";
-  };
-  if (/^deadlock\b/i.test(game)) return await fromDeadlock() || NOT_FOUND;
+/** Ready to say as it is, or facts for the prompt. Both empty when it isn't about a game. */
+export interface Tips { ready: string; facts: string }
+export async function gameTips(said: string, before: string[], recent: string[], ask: Ask, signal?: AbortSignal): Promise<Tips> {
+  const none = { ready: "", facts: "" };
+  if (!maybeGameTip(said) || process.env.WEB_SEARCH === "false") return none;
+  const known: [string, string] | null = /\bdeadlock\b/i.test(said) ? ["Deadlock", ""] : null;
+  const topic = known ?? parseTopic(await ask(NAME_IT, (before.length ? `Said just before: ${before.slice(-3).join(" / ").slice(-300)}\n` : "") + `The question: ${said}`).catch(() => ""));
+  if (!topic) return none;
+  const [game, page] = topic, limit = AbortSignal.timeout(6000), sig = signal ? AbortSignal.any([signal, limit]) : limit, nothing = () => ({ ready: noTip(recent), facts: "" });
+  if (/^deadlock\b/i.test(game)) {
+    const found = await deadlockTips(said.replace(/\bdeadlock\b/gi, " ") + " " + page, sig).catch(() => none);
+    if (found.ready) return found;
+    return found.facts ? { ready: "", facts: `\nAbout Deadlock, from this month's matches. Your answer has to come from this, not from memory: name the few items or heroes that help most with what they asked, and no others.\n${found.facts}` } : nothing();
+  }
   const read = (await Promise.all(wikisFor(game).map(api => readWiki(api, page, said, sig).catch(() => null)))).find(Boolean);
-  if (!read) return NOT_FOUND;
-  return `\nFrom the ${game} wiki page "${read.title}". Your tip has to come from this, not from memory: pick the one or two things that help most with what they asked, exact numbers and names included.\n${read.tips}`;
+  if (!read) return nothing();
+  return { ready: "", facts: `\nFrom the ${game} wiki page "${read.title}". Your tip has to come from this, not from memory: pick the one or two things that help most with what they asked, exact numbers and names included, and add nothing of your own.\n${read.tips}` };
 }
