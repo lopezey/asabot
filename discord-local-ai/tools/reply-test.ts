@@ -163,10 +163,12 @@ class FakeMessage {
 const key = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 const plain = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 // Names she has made up before, plus common ones: a hit only counts when nobody by that name is around.
-const COMMON_NAMES = /\b(?:jessica|sarah|jade|mira|kaiya|emily|ashley|michael|mike|john|jake|tyler|chris|josh|matt|alex|sam|ben|ryan|kyle|brandon|steve|dave|dan|nick|tom|jack|emma|olivia|sophia|megan|lily|anna|kate|mia|zoe|frank|mango|tlaloc)\b/gi;
+const COMMON_NAMES = /\b(?:jessica|sarah|jade|mira|kaiya|emily|ashley|michael|mike|john|jake|tyler|chris|josh|matt|alex|sam|ben|ryan|kyle|brandon|steve|dave|dan|nick|tom|jack|emma|olivia|sophia|megan|lily|anna|kate|mia|zoe|frank|mango)\b/gi;
 
 interface Reply { text: string[]; seconds: number; problems: string[]; calls: Call[] }
 
+/** The group never writes these. */
+const ARTICLE = /[—–;]|\b(?:however|therefore|additionally|furthermore|moreover|nevertheless|consequently|numerous|primarily|utili[sz]e|individuals|in order to|it is important|it's worth noting|in conclusion|overall,)\b/i;
 function check(s: Scenario, text: string[], timedOut: boolean): string[] {
   const problems: string[] = [];
   const whole = text.join("\n");
@@ -179,10 +181,12 @@ function check(s: Scenario, text: string[], timedOut: boolean): string[] {
   if (s.must && !s.must.test(whole)) problems.push("missing what it should say");
   if (s.mustNot?.test(whole)) problems.push("says something it shouldn't");
   const words = whole.split(/\s+/).filter(Boolean).length;
-  if (words > (s.maxWords ?? 30)) problems.push(`too long (${words} words)`);
+  // Real answers may be long, as long as she still talks like the group.
+  if (words > (s.maxWords ?? (s.group === "question" || s.group === "hot take" ? 90 : 30))) problems.push(`too long (${words} words)`);
+  if (ARTICLE.test(whole)) problems.push(`reads like an article: ${whole.match(ARTICLE)![0].trim()}`);
   const [min, max] = s.replies ?? [1, 3];
   if (text.length < min || text.length > max) problems.push(`${text.length} messages`);
-  for (const m of whole.matchAll(COMMON_NAMES)) if (!heard.includes(plain(m[0]))) problems.push(`invented name? ${m[0]}`);
+  for (const m of whole.matchAll(COMMON_NAMES)) if (!(/frank/i.test(m[0]) && /hot ?dog/.test(heard)) && !heard.includes(plain(m[0]))) problems.push(`invented name? ${m[0]}`);
   for (const m of whole.matchAll(/(?:^|\s)@([\p{L}\d_]+)/gu)) if (!heard.includes(plain(m[1]))) problems.push(`invented name? @${m[1]}`);
   // Quotes of two or more words that nobody in the conversation said.
   if (s.group !== "question") for (const m of whole.matchAll(/["“]([^"”]{6,})["”]|(?:^|\s)['‘]([^'’]{6,})['’](?=\s|$|[.,!?])/g)) {

@@ -5,6 +5,7 @@
  * check instead of results, so it is no longer used.
  */
 import type { SearchResult } from "./media.ts";
+import { inTime } from "./net.ts";
 
 const UA = { "User-Agent": "AsaDiscordBot/1.0 (personal Discord bot)" };
 
@@ -140,7 +141,7 @@ export function pickSteamApp(store: { items?: { name?: string; id?: number }[] }
 async function getText(url: string, signal: AbortSignal): Promise<string> {
   const r = await fetch(url, { headers: UA, signal });
   if (!r.ok) throw Error("HTTP " + r.status);
-  return r.text();
+  return inTime(signal, r.text());
 }
 
 interface SteamHit {
@@ -242,7 +243,7 @@ const BROWSER_UA = {
 async function getPageHtml(url: string, signal: AbortSignal): Promise<string> {
   const r = await fetch(url, { headers: BROWSER_UA, signal });
   if (!r.ok) throw Error(`HTTP ${r.status}`);
-  return r.text();
+  return inTime(signal, r.text());
 }
 
 async function enrichTopResult(results: SearchResult[], query: string, signal: AbortSignal): Promise<void> {

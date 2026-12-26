@@ -307,7 +307,7 @@ test("a reply reusing an overused word is caught, unless they said it themselves
 });
 
 test("a reply that is just someone's earlier message, emoji and all, counts as copied", () => {
-  const context = ["tel aviv 2026: yo mb pimp 🥀", "yo mb pimp 🥀"];
+  const context = ["big dog 2026: yo mb pimp 🥀", "yo mb pimp 🥀"];
   assert.equal(allLinesCopied("yo mb pimp 🥀", context), true);
   assert.equal(allLinesCopied("Yo mb pimp", context), true);
   assert.equal(allLinesCopied("nah im not saying that", context), false);

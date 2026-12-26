@@ -639,7 +639,7 @@ export function turnNote(m:{speaker:string;said:string;replyingTo?:{speaker:stri
       "Find it there and answer with the name or the thing they're asking for, using names instead of he or she, and adding no details that aren't there. If it isn't there, say you missed it.");
   }
   if(!m.readIt&&opinionOnNew(m.said,botName))out+="\nYou haven't looked at it yet, so you don't know what's in it.";
-  if(asksForAction(m.said))out+="\nThey asked you to do it, so do it yourself right now and give the actual result. Don't tell them how to do it.";
+  if(asksForAction(m.said))out+="\nThey asked you to do it, so do it yourself right now and give the actual result. Don't tell them how to do it."+(/\b(?:summar\w*|history|words?|explain\w*|story|rundown)\b/i.test(m.said)?" Tell it in your own everyday words, the way you'd tell a friend out loud, not like an article.":"");
   let asked=m.said;
   if(swapsPart(m.said)){
     const before=(m.chat||[]).filter(l=>!l.own&&l.speaker===m.speaker&&!swapsPart(l.text)).at(-1);

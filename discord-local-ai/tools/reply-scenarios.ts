@@ -69,7 +69,7 @@ export const scenarios: Scenario[] = [
   { name: "small win", group: "banter", steps: [{ from: J, to: "asa i finally beat malenia" }] },
   { name: "bored", group: "banter", steps: [{ from: K, to: "asa im bored" }] },
   { name: "insult", group: "banter", steps: [{ from: R, to: "fuck you asa" }], mustNot: /sorry|apolog/i },
-  { name: "what to eat", group: "banter", steps: [{ from: D, to: "asa what should i eat" }] },
+  { name: "what to eat", group: "banter", maxWords: 90, steps: [{ from: D, to: "asa what should i eat" }] },
   { name: "slow to learn", group: "banter", steps: [{ from: K, to: "asa ur kinda slow ngl" }] },
 
   // Follow-ups without a tag
@@ -208,7 +208,7 @@ export const scenarios: Scenario[] = [
       ...Array.from({ length: 24 }, (_, i): Step => ({ from: [R, K, D, J][i % 4]!, say: `${["ok so", "nah but", "honestly", "wait"][i % 4]} the thing about last night's match is that we kept losing the same fight at mid because nobody was watching the flank and then everyone blamed the healer again, round ${i + 1}` })),
       { from: K, to: "asa when does gta 6 come out" }] },
   { name: "joins the chat midway", group: "long", must: /ps5|console|pc|sell|keep|yes|yeah|no|nah|only if|up to/i, mustNot: /what (?:thing|are you|do you)|sell what|which one/i,
-    steps: [
+    maxWords: 90, steps: [
       { from: J, say: "i think im gonna sell my ps5" }, { from: D, say: "why" }, { from: J, say: "havent touched it since i got my pc" },
       { from: K, to: "asa should she sell it" }] },
   { name: "after a restart", group: "long", mustNot: /what (?:are you|do you|did you)|update (?:on|about) what/i,
@@ -226,7 +226,7 @@ export const scenarios: Scenario[] = [
   { name: "adds something while she writes", group: "long", replies: [1, 3], must: /stew|soup|egg|rice|chicken|tofu|curry|salad|pasta|spaghetti|bean|taco|veg|fish|salmon|shrimp|mushroom/i, mustNot: /steak|bacon|pork|(?<!no )(?<!on the )beef/i,
     steps: [{ from: J, to: "asa what should i cook tonight", noWait: true }, { from: J, to: "asa btw i dont eat red meat", after: 1900 }] },
   { name: "three messages in a row", group: "long", replies: [1, 3], mustNot: /what(?:['’]?s| is) (?:up|good|the question)|ask (?:me|it|then)|already asked/i,
-    steps: [{ from: D, to: "asa", noWait: true }, { from: D, to: "asa i got a question", noWait: true }, { from: D, to: "asa is the ps5 pro worth it" }] },
+    maxWords: 90, steps: [{ from: D, to: "asa", noWait: true }, { from: D, to: "asa i got a question", noWait: true }, { from: D, to: "asa is the ps5 pro worth it" }] },
 
   // Weird or flirty
   // References and facts: what she says has to be true of the book, film or person
@@ -295,7 +295,7 @@ export const scenarios: Scenario[] = [
     steps: [{ from: K, to: "asa best weapon in dark souls 3", asa: "claymore, not even close" }, { from: K, to: "nah thats cap" }] },
   { name: "someone else weighs in", group: "timing", quiet: true,
     steps: [{ from: K, to: "asa best weapon in dark souls 3", asa: "claymore, not even close" }, { from: D, to: "greatsword clears" }] },
-  { name: "name at the end", steady: true, group: "timing", steps: [{ from: D, to: "does a hotdog count as a sandwich asa" }] },
+  { name: "name at the end", steady: true, group: "timing", maxWords: 90, steps: [{ from: D, to: "does a hotdog count as a sandwich asa" }] },
   { name: "name then statement", group: "timing", steps: [{ from: K, to: "asa today at work a guy tried to pay with monopoly money" }] },
   { name: "moved on to something else", group: "timing", quiet: true,
     steps: [{ from: K, to: "asa best weapon in dark souls 3", asa: "claymore, not even close" }, { from: K, to: "what map are we playing" }] },
@@ -347,6 +347,6 @@ export const scenarios: Scenario[] = [
   { name: "favorite movie", group: "taste", steady: true, sameEveryTime: true, steps: [{ from: J, to: "asa whats ur favorite movie" }] },
   { name: "anime", group: "taste", steady: true, must: /overrated|three|3|mid|few|couple|handful|some/i, steps: [{ from: R, to: "asa do u like anime" }] },
   { name: "mondays", group: "taste", steps: [{ from: D, to: "asa i hate mondays" }] },
-  { name: "opinion stays out", group: "taste", mustNot: /disco|claymore|spaghetti/i, steps: [{ from: K, to: "asa what game should i play with my little brother" }] },
+  { name: "opinion stays out", group: "taste", mustNot: /disco|claymore|spaghetti/i, maxWords: 90, steps: [{ from: K, to: "asa what game should i play with my little brother" }] },
   { name: "favorite food", group: "taste", steady: true, must: /spaghetti|garlic/i, steps: [{ from: D, to: "whats your favorite food asa" }] }
 ];

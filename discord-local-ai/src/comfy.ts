@@ -1,5 +1,6 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
+import { inTime } from "./net.ts";
 import { closeSync, existsSync, mkdirSync, openSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -548,7 +549,7 @@ async function pollinationsRequest(opts: ComfyImageOpts): Promise<Buffer> {
       continue;
     }
     if (!r.ok) throw Error(`Pollinations returned HTTP ${r.status}`);
-    const buf = Buffer.from(await r.arrayBuffer());
+    const buf = Buffer.from(await inTime(sig, r.arrayBuffer()));
     if (buf.length < 1000) throw Error("Pollinations returned an empty image.");
     return applyMemeCaption(buf, opts.memeTop || "", opts.memeBottom || "");
   }

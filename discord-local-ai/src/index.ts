@@ -8,6 +8,7 @@ import { joinVoiceChannel, entersState, VoiceConnectionStatus, createAudioPlayer
 import prism from "prism-media";
 import { Readable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
+import { inTurn } from "./net.ts";
 import { createServer } from "node:net";
 import { createHash } from "node:crypto";
 import { downsample, upsample, rms } from "./audio.ts";
@@ -29,8 +30,9 @@ import { hasSlur, insteadOfSlur } from "./slurs.ts";
 import { comeback as punComeback } from "./puns.ts";
 import { tidyWeird, tidyFun, noFun, madeUpMessage } from "./tidy.ts";
 import { passOn, passedOn, askWhat, notFromHere, meansHerself, readAsHerself, asMyself, SHE } from "./passon.ts";
-import { realQuestion, jokeSetup, answerPrompt, jokePrompt, transcript, afterThinking, worthKnowing, needsWorking, fixIt } from "./smart.ts";
-import { gameTips, maybeGameTip } from "./gametips.ts";
+import { realQuestion, jokeSetup, answerPrompt, jokePrompt, transcript, afterThinking, worthKnowing, whoIsWho, justPicking, pickNote, needsWorking, fixIt } from "./smart.ts";
+import { gameTips, maybeGameTip, noTip, sayThis } from "./gametips.ts";
+import { likeTheGroup } from "./texting.ts";
 import { timesNote } from "./times.ts";
 import { persona, opinionsPrompt, favoriteAsked, readsFromFile } from "./persona.ts";
 import { profiles, profileBuildPrompt, parseProfileAnswer, sanitizeNotes, groundedNotes, tellingMessages, wordsTheyReturnTo, TOPIC_PROMPT, parseTopics, signatureSayings, profilesPromptSection, pickCallback, dueForRefresh } from "./profiles.ts";
@@ -42,7 +44,7 @@ import { Planner, birthdayWish, discordTime, plainTime, type Asker } from "./pla
 import { PatchAlerts } from "./patchalerts.ts";
 import { dateName } from "./when.ts";
 import { voiceSystem, voiceStream, asksWhich, notesFor, telegramSystem, telegramAnswer, patchTake, factChecked, type Turn } from "./surfaces.ts";
-import { kindOf, workedAnswer, workedPhrases, type AskOnce, type AskLive } from "./worked.ts";
+import { checkedTip, kindOf, workedAnswer, workedPhrases, type AskOnce, type AskLive } from "./worked.ts";
 import { exactAnswer } from "./exact.ts";
 import { TelegramBridge, parseLinks, type TelegramIncoming, type TelegramReply } from "./telegram.ts";
 import { currentConversation, toTurns, fitTurns, CONVERSATION_NOTE, type ChatLine } from "./conversation.ts";
@@ -934,7 +936,7 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
   chatPending++;
   const stop=batch?.stop.signal;
   const within=(ms:number)=>stop?AbortSignal.any([AbortSignal.timeout(ms),stop]):AbortSignal.timeout(ms);
-  const job=chatChain=chatChain.then(async()=>{
+  const job=chatChain.then(async()=>{
     try{
       // Pictures, voice notes and things to remember are only worth looking at once.
       if(audioAtt||imageAttUrl||/\b(?:remember|don.?t\s+forget|keep\s+in\s+mind)\b/i.test(said))await settle(batch);
@@ -1163,9 +1165,9 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       const chatText=smart?transcript(conversation,asked.speaker,asked.said,name,bareReplying?undefined:replyingTo):"";
       const tips=smart==="question"&&!searchResults.length?await gameTips(asked.said,conversation.slice(-4).map(l=>l.text).filter(t=>t!==asked.said),recentOwn,(system,user)=>chatReply([{role:"system",content:system},{role:"user",content:user}],within(chatTimeoutMs),false,0,30)):null;
       if(!tips?.ready&&!tips?.facts&&smart&&wikiFirst&&lookItUp&&!isTestRun&&needsWebSearch(said))searchResults=await webSearch(said);
-      const checkedFacts=(tips?.facts||"")+times;
-      const askSmart=(found="")=>chatReply([{role:"system",content:smart==="joke"?jokePrompt(name,asked.said):answerPrompt(name,(isTestRun?"":store.memoryPromptSection(name,{userId:msg.author.id,speaker,dm:!msg.inGuild(),said:asked.said,people:chatNames}))+worthKnowing(chatText)+checkedFacts+formatSearchContext(searchResults)+found,!checkedFacts&&needsWorking(asked.said),!checkedFacts&&!found&&!fixIt(asked.said,name))},
-        {role:"user",content:chatText}],within(chatTimeoutMs),false,smart==="joke"?undefined:0.4);
+      const checkedFacts=(tips?.facts||"")+times, whose=smart?whoIsWho(conversation,asked.speaker,asked.said)+pickNote(asked.said):"";
+      const askSmart=(found="")=>chatReply([{role:"system",content:smart==="joke"?jokePrompt(name,asked.said):answerPrompt(name,(isTestRun?"":store.memoryPromptSection(name,{userId:msg.author.id,speaker,dm:!msg.inGuild(),said:asked.said,people:chatNames}))+worthKnowing(chatText)+checkedFacts+whose+formatSearchContext(searchResults)+found,!checkedFacts&&needsWorking(asked.said),!checkedFacts&&!found&&!fixIt(asked.said,name))},
+        {role:"user",content:chatText}],within(chatTimeoutMs),false,smart==="joke"?undefined:tips?.page?0.2:justPicking(asked.said)?1:0.4);
       const task=!banter&&!chimeIn&&!naming&&!about&&!weirdMessage(said)&&!asksAdvice(said)&&!casualTurn(said,"ok");
       const heat=asksAboutChat(said)?0:task?0.3:undefined;
       // Asked about a friend she has nothing on: no point asking the model to admit it.
@@ -1173,6 +1175,8 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       let rawReply=nothingOn?(about.name===speaker?knowsNothingOfYou(recentOwn):noClue(about.name,recentOwn)):vague?vague:
         exact||tips?.ready||(smart==="joke"&&punComeback(asked.said,recentOwn)||(smart?afterThinking(await askSmart()):""));
       if(!rawReply&&!vague&&!nothingOn)rawReply=await chatReply(prompt(replySys),within(chatTimeoutMs),false,heat);
+      // Whatever isn't on the wiki page came from memory, where her model is often wrong.
+      if(tips?.page&&rawReply&&!/\[\[/.test(rawReply))rawReply=await checkedTip(rawReply,tips.page,asked.said,()=>chatReply([{role:"system",content:sayThis(tips.page!,asked.said)},{role:"user",content:asked.said}],within(chatTimeoutMs),false,0.2))||noTip(recentOwn);
       const searchReq=rawReply.match(/^\s*\[\[\s*SEARCH\s*:\s*([^\]]+?)\s*\]\]\s*$/i);
       let answerSys=replySys;
       if(searchReq&&lookItUp&&!isTestRun&&process.env.WEB_SEARCH!=="false"){
@@ -1281,6 +1285,7 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
       await settle(batch);
       if(stop?.aborted)return; // they added something: start over with it
       learn();
+      out=likeTheGroup(out,said);
       const draft=out;
       const ownRepeat=!chimeIn&&allLinesCopied(out,earlierLines);
       if(!ownRepeat)out=stripCopiedLines(out,shownLines);
@@ -1362,6 +1367,7 @@ async function handleChatMessage(msg:DiscordMessage,chimeIn=false,waited=false,b
     chatPending--;
     if(typing)clearInterval(typing);
   });
+  chatChain=inTurn(job);
   await job;
 }
 /** The next message after hers, soon after, that questions what she said ("so is that a yes or no"). */
@@ -1873,7 +1879,7 @@ async function telegramReply(m:TelegramIncoming):Promise<TelegramReply>{
     void maybeExtractMemoryFact(speaker,said,{userId:m.discordUserId,dm:true});
     return {text:out};
   });
-  chatChain=run.then(()=>{},()=>{});
+  chatChain=inTurn(run);
   return run;
 }
 function startTelegram(){
@@ -1970,7 +1976,7 @@ async function refreshProfiles(guild:Guild){
     // In the background, behind anyone who's waiting for a reply.
     const ask=async(system:string,user:unknown):Promise<string|null>=>{
       const run=chatChain.then(()=>chatReply([{role:"system",content:system},{role:"user",content:JSON.stringify(user)}],AbortSignal.timeout(chatTimeoutMs),false,0.3,700));
-      chatChain=run.then(()=>{},()=>{});
+      chatChain=inTurn(run);
       return run.catch(err=>{console.warn("Profile update failed:",(err as Error).message);return null});
     };
     const words=wordsTheyReturnTo(all,rest);

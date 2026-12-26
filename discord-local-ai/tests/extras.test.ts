@@ -36,9 +36,9 @@ test("wrapped counts people, words, reactions and awards inside the period only"
   assert.equal(titles["3am menace"], "b");
   assert.equal(titles["most 😭'd at"], "a");
   assert.equal(titles["essay writer"], "b");
-  const text = formatWrapped(s, id => ({ a: "Tlaloc", b: "tel aviv", c: "frank" })[id] || "?", { guildId: "g", roasts: { "certified yapper": "touch grass" } });
+  const text = formatWrapped(s, id => ({ a: "Andres", b: "big dog", c: "frank" })[id] || "?", { guildId: "g", roasts: { "certified yapper": "touch grass" } });
   assert.match(text, /asa wrapped: November 2025/);
-  assert.match(text, /certified yapper\*\*: Tlaloc \(31 messages\) — touch grass/);
+  assert.match(text, /certified yapper\*\*: Andres \(31 messages\) — touch grass/);
   assert.match(text, /<:e:123456789012345678>/);
   assert.ok(text.length < 2000);
 });
@@ -184,7 +184,7 @@ test("wrapped crowns a picture with more reactions than any text message", () =>
   assert.equal(s.mostReacted?.total, 3);
   // The corpus's own reactions are ignored when the log is used, so nothing counts twice.
   assert.deepEqual(s.topReactions, [{ emoji: "😭", count: 5 }]);
-  assert.match(formatWrapped(s, () => "tel aviv"), /most reacted message\*\* \(3 reactions\)\n> 📷 \*a picture\*/);
+  assert.match(formatWrapped(s, () => "big dog"), /most reacted message\*\* \(3 reactions\)\n> 📷 \*a picture\*/);
 });
 
 test("the history pass reads a channel once and resumes where it stopped", async () => {

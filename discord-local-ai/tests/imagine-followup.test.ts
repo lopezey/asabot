@@ -27,9 +27,9 @@ test("ordinary questions about looks are not picture requests", () => {
 test("conversation context lists who said what, with picture descriptions", () => {
   const ctx = conversationContext(
     [
-      { role: "user", content: JSON.stringify({ speaker: "tel aviv 2026", said: "is my hb chopped", picture_they_shared: "a man with glasses under a blanket" }) },
+      { role: "user", content: JSON.stringify({ speaker: "big dog 2026", said: "is my hb chopped", picture_they_shared: "a man with glasses under a blanket" }) },
       { role: "assistant", content: "he lookin like dr house with a blanket" },
-      { role: "user", content: JSON.stringify({ speaker: "tel aviv 2026", said: "how would he look as a pirate?" }) },
+      { role: "user", content: JSON.stringify({ speaker: "big dog 2026", said: "how would he look as a pirate?" }) },
       { role: "assistant", content: "eyepatch and a parrot, still chopped" }
     ],
     "Asa"
@@ -37,9 +37,9 @@ test("conversation context lists who said what, with picture descriptions", () =
   assert.equal(
     ctx,
     [
-      "tel aviv 2026: is my hb chopped [picture: a man with glasses under a blanket]",
+      "big dog 2026: is my hb chopped [picture: a man with glasses under a blanket]",
       "Asa: he lookin like dr house with a blanket",
-      "tel aviv 2026: how would he look as a pirate?",
+      "big dog 2026: how would he look as a pirate?",
       "Asa: eyepatch and a parrot, still chopped"
     ].join("\n")
   );

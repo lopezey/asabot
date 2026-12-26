@@ -3,6 +3,8 @@
  * hero and how often it wins, and which heroes beat which. The game's wiki doesn't let programs read it.
  * Only its light, shared answers are used, and they're kept for hours, so it's hardly ever asked.
  */
+import { inTime } from "./net.ts";
+
 const API = "https://api.deadlock-api.com", UA = { "User-Agent": "AsaDiscordBot/1.0 (personal Discord bot)" };
 const HOURS = 6 * 3_600_000;
 interface Pick { item_id: number; pick_pct: number; winrate_pct: number }
@@ -28,7 +30,7 @@ async function get<T>(path: string, read: (raw: Raw[]) => T, signal: AbortSignal
   try {
     const r = await fetch(API + path, { headers: UA, signal });
     if (!r.ok) throw Error("HTTP " + r.status);
-    const value = read(await r.json() as Raw[]);
+    const value = read(await inTime(signal, r.json()) as Raw[]);
     kept.set(path, { at: Date.now(), value });
     return value;
   } catch (err) { if (had) return had.value as T; throw err; }

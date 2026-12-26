@@ -1,5 +1,6 @@
 import prism from "prism-media";
 import { Readable } from "node:stream";
+import { inTime } from "./net.ts";
 import { downsample } from "./audio.ts";
 
 export interface SearchResult {
@@ -57,11 +58,11 @@ export function parseDdgHtml(html: string, limit = 4): SearchResult[] {
 
 export async function fetchImageAsBase64(url: string, maxBytes = 10_000_000): Promise<{ base64: string; buffer: Buffer } | null> {
   try {
-    const r = await fetch(url, { signal: AbortSignal.timeout(10000) });
+    const signal = AbortSignal.timeout(10000), r = await fetch(url, { signal });
     if (!r.ok) return null;
     const len = Number(r.headers.get("content-length") || "0");
     if (len > maxBytes) return null;
-    const buf = Buffer.from(await r.arrayBuffer());
+    const buf = Buffer.from(await inTime(signal, r.arrayBuffer()));
     if (!buf.length || buf.length > maxBytes) return null;
     return { base64: buf.toString("base64"), buffer: buf };
   } catch {
@@ -145,9 +146,9 @@ function decodeWavTo16kMono(wav: Buffer): Buffer | null {
 
 export async function decodeAudioUrlTo16kPcm(url: string, name?: string | null): Promise<Buffer | null> {
   try {
-    const r = await fetch(url, { signal: AbortSignal.timeout(12000) });
+    const signal = AbortSignal.timeout(12000), r = await fetch(url, { signal });
     if (!r.ok) return null;
-    const buf = Buffer.from(await r.arrayBuffer());
+    const buf = Buffer.from(await inTime(signal, r.arrayBuffer()));
     if (!buf.length || buf.length > 8_000_000) return null;
     if (/\.wav$/i.test(name || "") || buf.toString("ascii", 0, 4) === "RIFF") {
       return decodeWavTo16kMono(buf);

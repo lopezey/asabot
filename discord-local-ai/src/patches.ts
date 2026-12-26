@@ -3,6 +3,7 @@
  * Blizzard's patch pages. A web search only gives headlines, and from those she made up the changes.
  */
 import { pickSteamApp } from "./search.ts";
+import { inTime } from "./net.ts";
 
 const UA = { "User-Agent": "AsaDiscordBot/1.0 (personal Discord bot)" };
 const BROWSER_UA = {
@@ -71,7 +72,7 @@ export function patchOfWhat(said: string): boolean {
 async function get(url: string, signal: AbortSignal, headers: Record<string, string> = UA): Promise<string> {
   const r = await fetch(url, { headers, signal });
   if (!r.ok) throw Error("HTTP " + r.status);
-  return r.text();
+  return inTime(signal, r.text());
 }
 function plain(html: string): string {
   return html

@@ -7,6 +7,7 @@
  *   TELEGRAM_LINKS=11111111:222222222222222222 telegram user id : discord user id, comma separated
  */
 import { setTimeout as delay } from "node:timers/promises";
+import { inTime } from "./net.ts";
 
 export interface TelegramIncoming {
   chatId: number;
@@ -73,12 +74,13 @@ export class TelegramBridge {
   }
 
   private async call<T>(method: string, body: Record<string, unknown> | FormData, signal?: AbortSignal): Promise<T> {
+    const limit = signal ?? AbortSignal.timeout(30000);
     const r = await fetch(`${this.api}/${method}`, {
       method: "POST",
       ...(body instanceof FormData ? { body } : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
-      signal: signal ?? AbortSignal.timeout(30000)
+      signal: limit
     });
-    const data = (await r.json()) as { ok: boolean; result: T; description?: string };
+    const data = (await inTime(limit, r.json())) as { ok: boolean; result: T; description?: string };
     if (!data.ok) throw Error(`Telegram ${method}: ${data.description || r.status}`);
     return data.result;
   }

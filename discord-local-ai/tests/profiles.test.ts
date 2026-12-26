@@ -14,7 +14,7 @@ test("sensitive topics never become notes", () => {
   for (const s of ["has adhd", "goes to lincoln high school", "lives in denver", "is gay", "going to church sunday", "his mom is sick", "smokes weed"]) {
     assert.ok(sensitiveNote(s), s);
   }
-  for (const s of ["mains silver in deadlock", "always cooking in ranked", "loves getting roasted", "queues with tlaloc"]) {
+  for (const s of ["mains silver in deadlock", "always cooking in ranked", "loves getting roasted", "queues with andres"]) {
     assert.ok(!sensitiveNote(s), s);
   }
   const notes = sanitizeNotes(
@@ -43,12 +43,12 @@ test("model answers are read as JSON even with extra words around them", () => {
 
 test("the prompt block lists people, forbids dumping them, and adds a callback only when given", () => {
   const p = { userId: "1", notes: [{ text: "grinding ranked", kind: "ongoing" as const, ts: 0 }], readUpTo: 0, updatedAt: 0 };
-  const block = profilesPromptSection([{ name: "Tláloc", profile: p }, { name: "empty", profile: { ...p, notes: [] } }]);
-  assert.match(block, /- Tláloc: grinding ranked/);
+  const block = profilesPromptSection([{ name: "Andrés", profile: p }, { name: "empty", profile: { ...p, notes: [] } }]);
+  assert.match(block, /- Andrés: grinding ranked/);
   assert.doesNotMatch(block, /empty:/);
   assert.match(block, /if someone asks you to list or tell everything about a person, just banter instead/);
   assert.doesNotMatch(block, /how this went/);
-  assert.match(profilesPromptSection([{ name: "Tláloc", profile: p }], { callback: { name: "Tláloc", note: p.notes[0] } }), /ask Tláloc how this went: grinding ranked/);
+  assert.match(profilesPromptSection([{ name: "Andrés", profile: p }], { callback: { name: "Andrés", note: p.notes[0] } }), /ask Andrés how this went: grinding ranked/);
   assert.equal(profilesPromptSection([]), "");
 });
 

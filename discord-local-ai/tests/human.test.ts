@@ -173,15 +173,15 @@ test("she's likelier to join in when more people react, and picks only from the 
 
 test("she only names real people, spelled so she can type them, and drops a leading @name", async () => {
   const { peopleFacts, stripLeadingAddress } = await import("../src/policy.ts");
-  const line = peopleFacts([{ name: "Tláloc", said: ["im broke"], notes: ["mains silver"] }, { name: "tel aviv 2026", said: [], notes: [] }], () => 0);
-  assert.match(line, /- Tláloc \(type it as tlaloc\): said "im broke"; mains silver\n- tel aviv 2026: nothing known/);
+  const line = peopleFacts([{ name: "Andrés", said: ["im broke"], notes: ["mains silver"] }, { name: "big dog 2026", said: [], notes: [] }], () => 0);
+  assert.match(line, /- Andrés \(type it as andres\): said "im broke"; mains silver\n- big dog 2026: nothing known/);
   assert.equal(peopleFacts([]), "");
-  assert.equal(stripLeadingAddress("@tel aviv 2026 tlaloc, just the vibes", ["tel aviv 2026"]), "tlaloc, just the vibes");
-  assert.equal(stripLeadingAddress("tel aviv 2026: bro 😭", ["tel aviv 2026"]), "bro 😭");
-  assert.equal(stripLeadingAddress("tel aviv 2026", ["tel aviv 2026"]), "tel aviv 2026", "a reply that's only the name stays");
+  assert.equal(stripLeadingAddress("@big dog 2026 andres, just the vibes", ["big dog 2026"]), "andres, just the vibes");
+  assert.equal(stripLeadingAddress("big dog 2026: bro 😭", ["big dog 2026"]), "bro 😭");
+  assert.equal(stripLeadingAddress("big dog 2026", ["big dog 2026"]), "big dog 2026", "a reply that's only the name stays");
   // Found by the reply test: the name is the answer here, so it has to stay.
-  assert.equal(stripLeadingAddress("tlaloc she so chopped and broke", ["tlaloc"]), "tlaloc she so chopped and broke");
-  assert.equal(stripLeadingAddress("tlaloc, just the vibes", ["tlaloc"]), "tlaloc, just the vibes");
+  assert.equal(stripLeadingAddress("andres she so chopped and broke", ["andres"]), "andres she so chopped and broke");
+  assert.equal(stripLeadingAddress("andres, just the vibes", ["andres"]), "andres, just the vibes");
   assert.match(textSystemPrompt("Asa", false, "who has the fattest ass"), /never answer those with a name/);
 });
 

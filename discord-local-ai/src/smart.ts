@@ -61,7 +61,7 @@ export function needsWorking(said: string): boolean {
 /** work: she works it out on a hidden line first. lookUp: she may ask for a web search. */
 export function answerPrompt(name: string, extra = "", work = true, lookUp = true): string {
   return VOICE(name) + " The last message is a real question or problem, so being right and useful comes first: give the actual answer, fix or pick, using what was said in the chat." + LIMITS +
-    " Text it like a friend: lowercase, casual, one or two short sentences, no emoji, no lecture. Only a list or steps they asked for may be longer. A message you write for them to send has no blanks to fill in. Lines in the chat by " + name + " are yours: stand by them unless you got something wrong." +
+    " Say it like you'd say it out loud to a friend: lowercase, everyday words instead of textbook ones, and let it sound like you have an opinion on it. Every fact, name and number still has to be exactly right, so leave out what you're not sure of. One or two sentences for something simple, up to four when it needs explaining, no emoji. Only a list or steps they asked for may be longer. A message you write for them to send has no blanks to fill in. Asked what to eat, play, watch or do, name one or two specific things and nothing else. Lines in the chat by " + name + " are yours: stand by them unless you got something wrong." +
     (lookUp ? "\nIf it's about something recent, or a game, show or person you don't really know, write only: SAY: [[SEARCH: what to look up]]\nOtherwise " : "\nNow ") +
     (!work ? "write only your message." : "work it out first on one line starting with '#', step by step in about 40 words: what's asked, then each option or number checked against what people in the chat said (someone busy until a time can't make anything before it), then the result. Then a last line starting with 'SAY:' with only your message.") + extra;
 }
@@ -80,6 +80,36 @@ export function worthKnowing(chat: string, now = new Date()): string {
     (/\btaiwan/i.test(chat) ? "\nAbout Taiwan: it has run itself since 1949, with its own elected government, army, money and passports. China claims it but has never governed it since then, and that claim is disputed, not a fact. Because of China's pressure, only about a dozen countries officially recognize it." : "");
 }
 
+const HER = "sister|sis|mom|mum|mama|mother|gf|girlfriend|wife|ex\\s*(?:gf|girlfriend|wife)|daughter|aunt|tia|grandma|abuela|niece|girl", HIM = "brother|dad|father|bf|boyfriend|husband|ex\\s*(?:bf|boyfriend|husband)|son|uncle|tio|grandpa|abuelo|nephew";
+/**
+ * "my sister crashed the car", and then someone else asks "what should he say to her": her model
+ * told the one asking "you're alive, that's what matters". Says who is who, when the chat makes it plain.
+ */
+export function whoIsWho(lines: ChatLineLike[], speaker: string, said: string): string {
+  if (!/\b(?:he|she|him|her|his|they|them|their)\b/i.test(said) || /\bmy\b/i.test(said)) return "";
+  for (const l of lines.slice(-6).reverse()) {
+    if (l.own || l.speaker === speaker || !/\b(?:i|i'?m|my|me|we|our)\b/i.test(l.text.replace(/’/g, "'"))) continue;
+    const rel = (kind: string) => l.text.match(new RegExp(`\\bmy\\s+(?:\\w+\\s+)?(${kind})\\b`, "i"))?.[1]?.toLowerCase();
+    const her = rel(HER), him = rel(HIM), is: string[] = [];
+    if (/\b(?:she|her)\b/i.test(said)) is.push(`"she" and "her" mean ${l.speaker}${her ? `'s ${her}` : ""}`);
+    if (/\b(?:he|him|his)\b/i.test(said)) is.push(`"he" and "him" mean ${l.speaker}${him && !her ? `'s ${him}` : ""}`);
+    if (!is.length) is.push(`"they" and "them" mean ${l.speaker}${her || him ? ` or ${l.speaker}'s ${her || him}` : ""}`);
+    return `\nIt's ${l.speaker} who said "${l.text.replace(/\s+/g, " ").slice(0, 160)}", not ${speaker}. ${speaker} is only asking about it: ${is.join(", and ")}. Nothing happened to ${speaker}, so write about ${l.speaker} as someone else, never as "you".`;
+  }
+  return "";
+}
+
+/** "what should i eat": any good pick will do, and at her usual setting for questions it was sushi every time. */
+export const justPicking = (said: string) => /\bwhat\s+(?:\w+\s+)?(?:should|do|can|could|to)\s+(?:(?:i|we|u|you)\s+)?(?:eat|cook|order|play|watch|listen\s+to|read|do\s+(?:tonight|today|rn|this\s+weekend))\b/i.test(said) && !/\bif\b|\bcant?\b|\ballerg/i.test(said);
+
+const FOOD = ["fried", "a sandwich or something in bread", "breakfast food, whatever time it is", "noodles", "spicy", "cheesy and bad for them", "soup or a stew", "grilled meat", "rice with something on it", "cheap and lazy to make", "tacos or anything in a tortilla", "potatoes in some form", "sweet instead of a real meal", "chicken in some form"];
+/** They said something about it already: what they have, don't eat or feel like. */
+const THEIR_FOOD = /\b(?:vegan|vegetarian|veggie|pescatarian|halal|kosher|keto|diet|healthy|calories|protein|meat|gluten|dairy|lactose|diabetic|sick|kids?|hate|craving|feel(?:ing)?\s+like|want|with|only|(?:i|we)(?:['’]?ve)?\s+(?:have|got|only)|(?:don['’]?t|dont|can['’]?t|cant)\s+(?:eat|have|like|do))\b/i;
+/** Which way to go this time, for "what should i eat". She doesn't know what's near them, and made places up. */
+export function pickNote(said: string, random = Math.random()): string {
+  return justPicking(said) && /\b(?:eat|cook|order)\b/i.test(said) && !THEIR_FOOD.test(said) ? `\nThis time go for something along these lines, unless they said what they want: ${FOOD[Math.min(FOOD.length - 1, Math.floor(random * FOOD.length))]}. Name the dish, never a restaurant or a street: you don't know what's near them.` : "";
+}
+
 /** The chat as plain lines: what they said last comes last. */
 export function transcript(lines: ChatLineLike[], speaker: string, said: string, name: string, replyingTo?: { speaker: string; said: string }): string {
   const clean = (t: string) => t.replace(/\s+/g, " ").trim().slice(0, 300);
@@ -88,8 +118,9 @@ export function transcript(lines: ChatLineLike[], speaker: string, said: string,
   const before = rest.slice(-10).map(l => `${l.own ? name : l.speaker}: ${clean(l.text)}`);
   const quoted = replyingTo && !lines.slice(-10).some(l => clean(l.text) === clean(replyingTo.said)) ? [`${replyingTo.speaker}: ${clean(replyingTo.said)}`] : [];
   const earlier = [...before, ...quoted];
+  // On its own the message goes without their name: "Dizzy: what should i eat" got food for feeling dizzy.
   // Without the split she sometimes answered a question from earlier in the chat again.
-  return (earlier.length ? `Earlier in the chat:\n${earlier.join("\n")}\n\nThe last message, the one to answer:\n` : "") + `${speaker}: ${said.trim()}`;
+  return (earlier.length ? `Earlier in the chat:\n${earlier.join("\n")}\n\nThe last message, the one to answer:\n${speaker}: ` : "a friend in the chat: ") + said.trim();
 }
 
 /** Her message without the working out, or "" when she never got to it. */

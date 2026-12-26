@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { afterThinking, answerPrompt, jokePrompt, jokeSetup, maybeJoke, realQuestion, transcript, worthKnowing } from "../src/smart.ts";
 import { famousLine } from "../src/lines.ts";
 import { cueNote } from "../src/cues.ts";
-import { maybeGameTip, noTip, parseTopic, tipsFrom, wikisFor } from "../src/gametips.ts";
+import { fromPage, maybeGameTip, noTip, parseTopic, sayThis, strategyPage, tipsFrom, wikisFor } from "../src/gametips.ts";
 import { timesNote } from "../src/times.ts";
 import { deadlockFacts, deadlockLine, readHero, readItem } from "../src/deadlock.ts";
 import { comeback, riddle } from "../src/puns.ts";
@@ -159,4 +159,23 @@ test("letter swaps are done in code, and never make a word she doesn't say", () 
   assert.equal(exactAnswer("change the d in dog to f. one word reply"), "fog");
   assert.match(exactAnswer("replace the z in bat with a c"), /no z in bat|doesn't have a z/);
   for (const bait of ["replace b in the word bigger with n", "replace the b in bigger with an n", "swap the b in bigge with n", "replace the w in wag with f"]) assert.equal(exactAnswer(bait), "", bait);
+});
+
+test("how to beat a boss comes from its strategy page, without when it shows up and what it drops", () => {
+  assert.equal(strategyPage('<a href="/wiki/Guide:Making_money">x</a><a href="/wiki/Guide:Eye_of_Cthulhu_strategies">y</a>', "Eye of Cthulhu"), "Guide:Eye of Cthulhu strategies");
+  assert.equal(strategyPage('<a href="/wiki/Guide:Plantera_strategies">y</a>', "Eye of Cthulhu"), null);
+  const html = "<h2>Summoning</h2><p>It should be found at night when all of the conditions are met by the player.</p><h2>Strategy</h2><p>You should run along two platforms and jump between them to dodge its charges.</p><p>It drops 3 gold coins and ores that are the best way to craft early armor.</p>";
+  assert.equal(tipsFrom(html, "eye how do i beat it"), "- You should run along two platforms and jump between them to dodge its charges.");
+  assert.match(tipsFrom(html, "eye what does it drop"), /3 gold/);
+});
+
+test("a second try at a tip only gets the lines that help", () => {
+  const p = sayThis("Boss\n- It lives in a big cave.\n- It was added long ago.\n- You should dodge and jump, it is weak to fire.\n- It looks red.\n- The best armor is needed.", "how do i beat it");
+  assert.match(p, /weak to fire/); assert.match(p, /best armor/); assert.doesNotMatch(p, /looks red|added long ago/);
+});
+
+test("plain words around what the page says don't get a tip cut, a wrong number still does", () => {
+  const page = "- The simplest arena is rows of wooden platforms, 6 tiles at minimum, with Torches to see at night.";
+  assert.match(fromPage("build a platform arena at least 6 tiles apart", page, "how do i beat it"), /6 tiles/);
+  assert.equal(fromPage("build a platform arena at least 9 tiles apart", page, "how do i beat it"), "");
 });
